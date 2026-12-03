@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from collections.abc import Callable
 from contextlib import AsyncExitStack
@@ -43,6 +44,12 @@ _TRANSPORT_ERRORS = (
     ConnectionError,  # includes BrokenPipeError and ConnectionResetError
     EOFError,
 )
+# Failures of writing the request to a dead stream: the server never saw the call, so it is safe
+# to repeat. Any other transport error can arrive while the call ran, and repeating it could run
+# a tool (send a mail, charge a card) twice.
+_NOT_SENT = (anyio.ClosedResourceError, anyio.BrokenResourceError, BrokenPipeError)
+_PING_TIMEOUT = 5.0  # how long a server gets to answer after one of its calls timed out
+_TICK = 1.0  # how often a running call checks its time budget
 
 
 def is_transport_error(exc: BaseException) -> bool:
@@ -91,6 +98,12 @@ class MCPClientManager:
         self._call_timeouts: dict[str, float] = {}
         # One reconnect at a time per server: calls that fail together share one new session.
         self._reconnect_locks: dict[str, asyncio.Lock] = {}
+        # Failed reconnects so far: a call that queued while one failed shares its failure
+        # instead of running the connect-and-backoff again.
+        self._reconnect_failures: dict[str, int] = {}
+        # Callbacks (sampling, elicitation) the server is waiting on: time spent there is the
+        # user's or the model's, not the tool's, so it does not count against the call timeout.
+        self._awaiting_reply: dict[str, int] = {}
 
     @property
     def has_servers(self) -> bool:
@@ -198,13 +211,22 @@ class MCPClientManager:
         read_stream, write_stream = streams[0], streams[1]
         sampling = None
         if self._sampling_handler is not None and config.sampling.enabled:
-            sampling = make_sampling_callback(
-                config.name, config.sampling, self._sampling_handler, self._newest_call(config.name)
+            sampling = self._not_timed(
+                config.name,
+                make_sampling_callback(
+                    config.name,
+                    config.sampling,
+                    self._sampling_handler,
+                    self._newest_call(config.name),
+                ),
             )
         elicitation = None
         if self._elicitation_broker is not None and config.elicitation_enabled:
-            elicitation = make_elicitation_callback(
-                config.name, self._elicitation_broker, self._newest_call(config.name)
+            elicitation = self._not_timed(
+                config.name,
+                make_elicitation_callback(
+                    config.name, self._elicitation_broker, self._newest_call(config.name)
+                ),
             )
         session = await stack.enter_async_context(
             ClientSession(
@@ -217,6 +239,19 @@ class MCPClientManager:
         await asyncio.wait_for(session.initialize(), timeout=config.timeout_seconds)
         self._clients[config.name] = session
         await self._cache_tools(config.name, session)
+
+    def _not_timed(self, server_name: str, callback: Callable[..., Any]) -> Callable[..., Any]:
+        """*callback*, with the time it takes left out of the server's call timeout."""
+
+        @functools.wraps(callback)
+        async def timed_out_of_the_budget(*args: Any, **kwargs: Any) -> Any:
+            self._awaiting_reply[server_name] = self._awaiting_reply.get(server_name, 0) + 1
+            try:
+                return await callback(*args, **kwargs)
+            finally:
+                self._awaiting_reply[server_name] -= 1
+
+        return timed_out_of_the_budget
 
     def _newest_call(self, server_name: str) -> Callable[[], CallContext | None]:
         """The call a callback from *server_name* answers: the newest one in flight."""
@@ -289,14 +324,21 @@ class MCPClientManager:
         ``dead`` is the session the caller found missing or broken. Raises RuntimeError when
         the server cannot be reconnected.
         """
+        failures_seen = self._reconnect_failures.get(server_name, 0)
         async with self._reconnect_lock(server_name):
             current = self._clients.get(server_name)
             if current is not None and current is not dead:
                 return current
+            failed = RuntimeError(
+                f"MCP server {server_name} is not connected and reconnecting failed"
+            )
+            # A reconnect that failed while this call queued for the lock: share its failure
+            # instead of running the whole connect-and-backoff again, once per waiting call.
+            if self._reconnect_failures.get(server_name, 0) != failures_seen:
+                raise failed
             if not await self._reconnect_locked(server_name):
-                raise RuntimeError(
-                    f"MCP server {server_name} is not connected and reconnecting failed"
-                )
+                self._reconnect_failures[server_name] = failures_seen + 1
+                raise failed
             session = self._clients.get(server_name)
             if session is None:
                 raise RuntimeError(
@@ -325,6 +367,8 @@ class MCPClientManager:
         """Return all MCP tools as OpenAI function specs."""
         all_tools: list[dict[str, Any]] = []
         for server_name, tools in self._tools_cache.items():
+            if server_name not in self._clients:
+                continue  # down: its tools stay resolvable for a retry but are not offered
             for tool in tools:
                 # Was `mcp_{server}_{tool}`, single underscores. Nothing that
                 # consumed these names agreed with that spelling: the trust
@@ -374,16 +418,25 @@ class MCPClientManager:
         try:
             try:
                 result = await self._call_once(server_name, original_name, arguments, session)
+            except TimeoutError:
+                logger.warning("MCP call %s:%s timed out", server_name, original_name)
+                await self._drop_if_unresponsive(server_name, session)
+                raise
             except Exception as exc:
                 if not is_transport_error(exc):
                     raise
-                # The server died or the stream closed: reconnect once and retry once. A call the
-                # server had already started may run twice; the alternative is a dead server.
+                # The server died or the stream closed: reconnect so the next call works.
                 logger.warning(
                     "MCP connection to %s lost during %s (%s); reconnecting",
                     server_name, original_name, exc,
                 )
                 session = await self._recover(server_name, session)
+                if not isinstance(exc, _NOT_SENT):
+                    # The server may have run the call; repeating it could run a tool twice.
+                    raise RuntimeError(
+                        "connection lost while the call ran; the server was reconnected, "
+                        "but the call was not repeated because it may have already run"
+                    ) from exc
                 result = await self._call_once(server_name, original_name, arguments, session)
         except Exception as exc:
             logger.warning("MCP tool call failed for %s:%s: %s", server_name, original_name, exc)
@@ -406,11 +459,46 @@ class MCPClientManager:
     async def _call_once(
         self, server_name: str, tool: str, arguments: dict[str, Any], session: ClientSession
     ) -> Any:
+        """One attempt, bounded by the server's call timeout.
+
+        The budget counts only time the server is not waiting on one of our callbacks (a person
+        answering an elicitation, a model answering a sampling request).
+        """
         timeout = self._call_timeouts.get(server_name, DEFAULT_CALL_TIMEOUT_SECONDS)
+        tick = min(_TICK, timeout)
+        used = 0.0
+        task = asyncio.ensure_future(session.call_tool(tool, arguments))
         try:
-            return await asyncio.wait_for(session.call_tool(tool, arguments), timeout)
-        except TimeoutError:
-            raise TimeoutError(f"timed out after {timeout}s") from None
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=tick)
+                if done:
+                    return task.result()
+                if not self._awaiting_reply.get(server_name):
+                    used += tick
+                if used >= timeout:
+                    raise TimeoutError(f"timed out after {timeout}s")
+        finally:
+            if not task.done():
+                task.cancel()
+
+    async def _drop_if_unresponsive(self, server_name: str, session: ClientSession) -> None:
+        """After a call timed out: keep the session if the server still answers, else drop it.
+
+        A hung or dead server would otherwise stay in ``_clients`` and time out every call.
+        The next call reconnects.
+        """
+        try:
+            await asyncio.wait_for(session.send_ping(), _PING_TIMEOUT)
+            return
+        except Exception as exc:
+            logger.warning(
+                "MCP server %s did not answer a ping after a timeout (%s); dropping its session",
+                server_name, exc,
+            )
+        async with self._reconnect_lock(server_name):
+            if self._clients.get(server_name) is session:
+                self._clients.pop(server_name, None)
+                await self._stop_holder(server_name)
 
     async def cleanup(self) -> None:
         self._stop.set()
@@ -423,6 +511,8 @@ class MCPClientManager:
         self._initialized = False
         self._connection_attempts.clear()
         self._call_timeouts.clear()
+        self._reconnect_failures.clear()
+        self._awaiting_reply.clear()
         for name in self._registered:
             unregister_server(name)
         self._registered.clear()
