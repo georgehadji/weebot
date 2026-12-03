@@ -22,6 +22,7 @@ from weebot.domain.models.output_trust import OutputTrust
 
 from weebot.tools.base import BaseTool, ToolResult
 from weebot.core.circuit_breaker import CircuitBreaker
+from weebot.core.jmap_ops import request_sends_mail
 
 try:
     # Reach Prometheus metrics through the application bridge so the tools
@@ -187,6 +188,16 @@ class AtomicMailTool(BaseTool):
             )
         except TimeoutError:
             await _BREAKER.record_failure(_BREAKER_ID)
+            if request_sends_mail(kwargs):
+                # The worker thread is abandoned, not stopped: the message may still go out.
+                _log.warning("AtomicMailTool send timed out (outcome unknown): not retried")
+                return ToolResult.error_result(
+                    f"Atomic Mail send timed out after {self.default_timeout_seconds}s. "
+                    "OUTCOME UNKNOWN: the message may or may not have been sent. Do not "
+                    "send it again yet: first look in the Sent mailbox (a read-only "
+                    "jmap_request, e.g. Email/query on Sent) and only resend if it is not there.",
+                    outcome="unknown",
+                )
             return ToolResult.error_result(
                 f"Atomic Mail request timed out after {self.default_timeout_seconds}s."
             )
