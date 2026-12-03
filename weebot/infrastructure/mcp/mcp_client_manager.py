@@ -8,6 +8,7 @@ from collections.abc import Callable
 from contextlib import AsyncExitStack
 from typing import Any
 
+import anyio
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.client.sse import sse_client
@@ -18,7 +19,7 @@ from weebot.config.secret_accessor import SecretAccessor
 from weebot.core.child_env import build_child_env
 from weebot.core.mcp_naming import build_namespaced_name
 from weebot.core.mcp_trust import register_server, unregister_server
-from weebot.domain.models.mcp import MCPServerConfig, MCPTransport
+from weebot.domain.models.mcp import DEFAULT_CALL_TIMEOUT_SECONDS, MCPServerConfig, MCPTransport
 from weebot.infrastructure.mcp.session_callbacks import (
     make_elicitation_callback,
     make_sampling_callback,
@@ -32,6 +33,26 @@ except ImportError:
     HAS_STREAMABLE_HTTP = False
 
 logger = logging.getLogger(__name__)
+
+# JSON-RPC code the SDK gives a request whose stream closed under it (McpError 1.x, MCPError 2.x).
+_CONNECTION_CLOSED = -32000
+_TRANSPORT_ERRORS = (
+    anyio.ClosedResourceError,
+    anyio.BrokenResourceError,
+    anyio.EndOfStream,
+    ConnectionError,  # includes BrokenPipeError and ConnectionResetError
+    EOFError,
+)
+
+
+def is_transport_error(exc: BaseException) -> bool:
+    """True when the connection died, as opposed to the tool failing or timing out."""
+    if isinstance(exc, _TRANSPORT_ERRORS):
+        return True
+    code = getattr(exc, "code", None)
+    if code is None:
+        code = getattr(getattr(exc, "error", None), "code", None)
+    return code == _CONNECTION_CLOSED
 
 
 class MCPClientManager:
@@ -67,6 +88,9 @@ class MCPClientManager:
         # Who is calling: the session and taint of the running step, supplied by the wiring.
         self._call_context = call_context or (lambda: CallContext("", False))
         self._in_flight: dict[str, list[CallContext]] = {}
+        self._call_timeouts: dict[str, float] = {}
+        # One reconnect at a time per server: calls that fail together share one new session.
+        self._reconnect_locks: dict[str, asyncio.Lock] = {}
 
     @property
     def has_servers(self) -> bool:
@@ -160,6 +184,7 @@ class MCPClientManager:
         config = MCPServerConfig.model_validate({**server_config, "name": server_name})
         register_server(server_name, config.trust)
         self._registered.add(server_name)
+        self._call_timeouts[server_name] = config.call_timeout_seconds
         if config.transport == MCPTransport.STDIO:
             await self._connect_stdio(config, stack)
         elif config.transport in (MCPTransport.HTTP, MCPTransport.SSE):
@@ -252,13 +277,42 @@ class MCPClientManager:
 
     async def reconnect(self, server_name: str) -> bool:
         """Explicitly reconnect a single server."""
+        async with self._reconnect_lock(server_name):
+            return await self._reconnect_locked(server_name)
+
+    def _reconnect_lock(self, server_name: str) -> asyncio.Lock:
+        return self._reconnect_locks.setdefault(server_name, asyncio.Lock())
+
+    async def _recover(self, server_name: str, dead: ClientSession | None) -> ClientSession:
+        """The server's live session: the one a concurrent call already made, else a new one.
+
+        ``dead`` is the session the caller found missing or broken. Raises RuntimeError when
+        the server cannot be reconnected.
+        """
+        async with self._reconnect_lock(server_name):
+            current = self._clients.get(server_name)
+            if current is not None and current is not dead:
+                return current
+            if not await self._reconnect_locked(server_name):
+                raise RuntimeError(
+                    f"MCP server {server_name} is not connected and reconnecting failed"
+                )
+            session = self._clients.get(server_name)
+            if session is None:
+                raise RuntimeError(
+                    f"MCP server {server_name} is still not connected after reconnect"
+                )
+            return session
+
+    async def _reconnect_locked(self, server_name: str) -> bool:
         servers = self._config.get("mcpServers", {})
         server_config = servers.get(server_name)
         if not server_config:
             logger.error("Cannot reconnect unknown server %s", server_name)
             return False
+        # The tool cache stays: a failed reconnect must not make the server's tools unresolvable,
+        # or the next call could never try again. A successful connect replaces it.
         self._clients.pop(server_name, None)
-        self._tools_cache.pop(server_name, None)
         await self._stop_holder(server_name)
         try:
             await self._start_holder(server_name, server_config)
@@ -312,20 +366,25 @@ class MCPClientManager:
         session = self._clients.get(server_name)
         if not session:
             logger.warning("MCP server %s not connected; attempting reconnect", server_name)
-            ok = await self.reconnect(server_name)
-            if not ok:
-                raise RuntimeError(
-                    f"MCP server {server_name} not connected and reconnection failed"
-                )
-            session = self._clients.get(server_name)
-            if not session:
-                raise RuntimeError(f"MCP server {server_name} still not connected after reconnect")
+            session = await self._recover(server_name, None)
 
         # The session and taint of this call, for a sampling request the server makes during it.
         call = self._call_context()
         self._in_flight.setdefault(server_name, []).append(call)
         try:
-            result = await session.call_tool(original_name, arguments)
+            try:
+                result = await self._call_once(server_name, original_name, arguments, session)
+            except Exception as exc:
+                if not is_transport_error(exc):
+                    raise
+                # The server died or the stream closed: reconnect once and retry once. A call the
+                # server had already started may run twice; the alternative is a dead server.
+                logger.warning(
+                    "MCP connection to %s lost during %s (%s); reconnecting",
+                    server_name, original_name, exc,
+                )
+                session = await self._recover(server_name, session)
+                result = await self._call_once(server_name, original_name, arguments, session)
         except Exception as exc:
             logger.warning("MCP tool call failed for %s:%s: %s", server_name, original_name, exc)
             raise RuntimeError(f"MCP tool call failed: {exc}") from exc
@@ -344,6 +403,15 @@ class MCPClientManager:
             raise RuntimeError(text or f"MCP tool {original_name} returned an error")
         return text or "OK"
 
+    async def _call_once(
+        self, server_name: str, tool: str, arguments: dict[str, Any], session: ClientSession
+    ) -> Any:
+        timeout = self._call_timeouts.get(server_name, DEFAULT_CALL_TIMEOUT_SECONDS)
+        try:
+            return await asyncio.wait_for(session.call_tool(tool, arguments), timeout)
+        except TimeoutError:
+            raise TimeoutError(f"timed out after {timeout}s") from None
+
     async def cleanup(self) -> None:
         self._stop.set()
         await asyncio.gather(*self._holders.values(), return_exceptions=True)
@@ -354,6 +422,7 @@ class MCPClientManager:
         self._tools_cache.clear()
         self._initialized = False
         self._connection_attempts.clear()
+        self._call_timeouts.clear()
         for name in self._registered:
             unregister_server(name)
         self._registered.clear()
