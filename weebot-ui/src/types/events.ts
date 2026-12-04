@@ -4,6 +4,8 @@
 
 // Mirrors weebot/domain/models/plan.py. 'error' is the legacy name for 'failed'.
 export type PlanStatus = 'created' | 'updated' | 'running' | 'completed' | 'failed';
+/** Mirrors weebot.domain.models.session.SessionAction. */
+export type SessionAction = 'run' | 'steer' | 'resume' | 'cancel';
 export type StepStatus =
   | 'pending'
   | 'running'
@@ -108,6 +110,8 @@ export interface SessionPresenceEvent extends BaseEvent {
   title: string;
   step_count: number;
   steps_completed: number;
+  /** What `status` allows (SessionStatus.allowed_actions); absent on older servers. */
+  allowed_actions?: SessionAction[];
 }
 
 export interface PlanStep {
@@ -162,7 +166,7 @@ export interface Session {
   /** Models the session's LLM calls used, first use first (EventStorePort.models_used). */
   models?: string[];
   /** Actions the status allows now (SessionStatus.allowed_actions): run, steer, resume, cancel. */
-  allowed_actions?: Array<'run' | 'steer' | 'resume' | 'cancel'>;
+  allowed_actions?: SessionAction[];
 }
 
 /** One agent role: its built-in model cascade, the user's pick, and the model tried first. */

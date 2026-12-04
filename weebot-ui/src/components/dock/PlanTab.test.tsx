@@ -71,6 +71,18 @@ describe("PlanTab live updates", () => {
     expect(screen.getByText("1 of 2 done")).toBeTruthy();
   });
 
+  it("shows a plan that failed, from its event and from the loaded plan", async () => {
+    await renderTab();
+    act(() => emit(ev({ type: "plan", status: "failed", plan: { steps: [{ id: "step-1", description: "first", status: "failed" }] } })));
+    expect(screen.getByText("Plan failed · 0 of 1 done")).toBeTruthy();
+  });
+
+  it("shows a loaded plan that had already failed", async () => {
+    planViz.mockResolvedValue({ ok: true, data: { plan: { status: "failed", nodes: NODES } } });
+    render(<PlanTab sessionId="s1" />);
+    expect(await screen.findByText("Plan failed · 1 of 3 done")).toBeTruthy();
+  });
+
   it("ignores a step event for a step that is not in the plan", async () => {
     await renderTab();
     act(() => emit(ev({ type: "step", step_id: "nope", description: "x", status: "completed" })));

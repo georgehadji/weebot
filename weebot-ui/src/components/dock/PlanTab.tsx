@@ -15,6 +15,7 @@ import { api } from "@/lib/api";
 import { useSessionEvents } from "@/hooks/useSessionEvents";
 import type { PlanEvent, StepEvent, StepStatus } from "@/types/events";
 
+
 interface PlanTabProps {
   sessionId: string;
 }
@@ -34,6 +35,7 @@ function stepsOf(plan: unknown): Nodes | null {
 
 export function PlanTab({ sessionId }: PlanTabProps) {
   const [nodes, setNodes] = useState<Nodes | null>(null);
+  const [planStatus, setPlanStatus] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -48,6 +50,7 @@ export function PlanTab({ sessionId }: PlanTabProps) {
     if (event.type === "plan") {
       const next = stepsOf((event as PlanEvent).plan);
       if (next) setNodes(next);
+      setPlanStatus((event as PlanEvent).status);
     } else if (event.type === "step") {
       const { step_id, status } = event as StepEvent;
       setNodes((prev) => prev?.map((n) => (n.id === step_id ? { ...n, status } : n)) ?? prev);
@@ -62,6 +65,7 @@ export function PlanTab({ sessionId }: PlanTabProps) {
         if (cancelled) return;
         if (result.ok) {
           const plan = result.data.plan;
+          setPlanStatus(plan?.status);
           setNodes(
             (plan?.nodes ?? []).map((n) => ({
               id: n.id,
@@ -113,5 +117,5 @@ export function PlanTab({ sessionId }: PlanTabProps) {
     );
   }
 
-  return <PlanChecklist steps={nodes} />;
+  return <PlanChecklist steps={nodes} status={planStatus} />;
 }

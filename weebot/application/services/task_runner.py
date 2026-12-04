@@ -237,6 +237,7 @@ class TaskRunner:
                 SessionPresenceEvent(
                     about_session_id=session.id,
                     status=session.status.value,
+                    allowed_actions=session.status.allowed_actions,
                     title=session.title or "",
                     owner_user_id=session.user_id or "",
                 )
