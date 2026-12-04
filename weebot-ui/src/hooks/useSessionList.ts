@@ -42,7 +42,9 @@ export function applyPresence(session: Session, update?: SessionPresenceEvent): 
   const status = STATUSES.has(update.status) ? (update.status as Session["status"]) : session.status;
   const title = update.title || session.title;
   if (session.status === status && session.title === title) return session;
-  return { ...session, status, title };
+  // The loaded list belongs to the old status: take the frame's, or none (never a stale one).
+  const allowed_actions = status === session.status ? session.allowed_actions : update.allowed_actions;
+  return { ...session, status, title, allowed_actions };
 }
 
 const SETTLED = new Set(["waiting", "completed", "failed", "cancelled"]);

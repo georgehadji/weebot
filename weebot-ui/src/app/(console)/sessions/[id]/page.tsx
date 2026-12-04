@@ -145,6 +145,7 @@ export default function SessionPage() {
       key={sessionId}
       sessionId={sessionId}
       status={toLifecycleStatus(session.status)}
+      allowedActions={session.allowed_actions}
       initialEvents={initialEvents}
       failureReason={failureReason}
       onSessionCreated={(id) => router.push(`/sessions/${id}`)}

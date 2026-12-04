@@ -41,7 +41,7 @@ vi.mock("@/lib/api", () => ({
 }));
 vi.mock("@/providers/AnnouncerProvider", () => ({ useAnnounce: () => h.announce }));
 vi.mock("./Composer", () => ({ Composer: () => null }));
-vi.mock("./RunControls", () => ({ RunControls: () => null }));
+vi.mock("./RunControls", () => ({ RunControls: () => <div data-testid="run-controls" /> }));
 
 import { ConversationPane } from "./ConversationPane";
 
@@ -136,6 +136,7 @@ describe("a failed session says why it stopped and how to continue", () => {
       <ConversationPane
         sessionId="s1"
         status="failed"
+        allowedActions={["run"]}
         failureReason="interrupted: the server stopped while this session was running."
         onSessionCreated={() => {}}
       />
@@ -145,13 +146,13 @@ describe("a failed session says why it stopped and how to continue", () => {
   });
 
   it("falls back to a plain explanation when no reason was stored", () => {
-    render(<ConversationPane sessionId="s1" status="failed" onSessionCreated={() => {}} />);
+    render(<ConversationPane sessionId="s1" status="failed" allowedActions={["run"]} onSessionCreated={() => {}} />);
     expect(screen.getByText(/stopped before finishing/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
   });
 
   it("a cancelled run is not called a failure, and can be continued", () => {
-    render(<ConversationPane sessionId="s1" status="cancelled" onSessionCreated={() => {}} />);
+    render(<ConversationPane sessionId="s1" status="cancelled" allowedActions={["run"]} onSessionCreated={() => {}} />);
     expect(screen.getByText("You cancelled this run.")).toBeTruthy();
     expect(screen.queryByText(/stopped before finishing/)).toBeNull();
     expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
@@ -159,6 +160,36 @@ describe("a failed session says why it stopped and how to continue", () => {
 
   it("is hidden while the session is not failed", () => {
     render(<ConversationPane sessionId="s1" status="running" onSessionCreated={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+  });
+});
+
+describe("controls follow the server's allowed actions, not the status name", () => {
+  const pane = (status: "running" | "waiting" | "pending" | "failed", allowedActions: ("run" | "steer" | "resume" | "cancel")[]) =>
+    render(<ConversationPane sessionId="s1" status={status} allowedActions={allowedActions} onSessionCreated={() => {}} />);
+
+  it.each([
+    ["pending", ["run", "cancel"]],
+    ["running", ["steer", "cancel"]],
+    ["waiting", ["resume", "cancel"]],
+  ] as const)("Interrupt is offered while %s, where cancel is allowed", (status, actions) => {
+    pane(status, [...actions]);
+    expect(screen.getByTestId("run-controls")).toBeTruthy();
+  });
+
+  it("is not offered when cancel is not allowed, even for a running session", () => {
+    pane("running", ["steer"]);
+    expect(screen.queryByTestId("run-controls")).toBeNull();
+  });
+
+  it("is not offered when no actions are known", () => {
+    render(<ConversationPane sessionId="s1" status="running" onSessionCreated={() => {}} />);
+    expect(screen.queryByTestId("run-controls")).toBeNull();
+  });
+
+  it("Continue needs run to be allowed", () => {
+    pane("failed", []);
+    expect(screen.getByRole("status").textContent).toMatch(/stopped before finishing/);
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
   });
 });

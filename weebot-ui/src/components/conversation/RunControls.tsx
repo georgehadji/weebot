@@ -1,14 +1,16 @@
 "use client";
 
 /**
- * RunControls — surfaces the already-existing (but previously unexposed)
- * cancel endpoint while a session is running. Steering text itself goes
+ * RunControls — the cancel endpoint, shown wherever the server allows `cancel` (pending, running
+ * or waiting; the pane decides from `allowed_actions`). Steering text itself goes
  * through the Composer (POST /sessions/{id}/input resolves to the steer
  * strategy automatically when status === "running") — this button is for
  * "stop entirely," not "say something."
  *
- * Interrupt asks first. The backend marks a cancelled session `failed`, and Continue then sends
- * "continue" as a new task (dispatch_session_input: FAILED -> start), so it is not an undo.
+ * Interrupt asks first. The backend marks a cancelled session `cancelled`, and Continue then sends
+ * "continue" as a new task (dispatch_session_input: CANCELLED -> start), so it is not an undo.
+ * Once the cancel is accepted this says "Stopping…", not "Interrupted": the session's own status
+ * (which unmounts this) is what says it stopped.
  */
 
 import { useState } from "react";
@@ -33,13 +35,13 @@ export function RunControls({ sessionId }: { sessionId: string }) {
       throw new Error("the interrupt did not go through. Reload the session to check its status");
     }
     setInterrupted(true);
-    toast({ title: "Session interrupted", variant: "success" });
+    toast({ title: "Interrupt sent", variant: "success" });
   };
 
   return (
     <div className="flex items-center justify-end border-t bg-surface-2 px-3 py-1.5">
       {interrupted ? (
-        <span className="text-xs text-muted-foreground">Interrupted</span>
+        <span role="status" className="text-xs text-muted-foreground">Stopping…</span>
       ) : (
         <Button
           variant="ghost"

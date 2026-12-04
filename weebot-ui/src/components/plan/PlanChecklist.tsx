@@ -1,6 +1,6 @@
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { cn } from "@/lib/utils";
-import type { StepStatus } from "@/types/events";
+import type { PlanStatus, StepStatus } from "@/types/events";
 
 export interface ChecklistStep {
   id: string;
@@ -17,14 +17,24 @@ const RUNNING: StepStatus[] = ["running", "started"];
  * The diagram it replaces in the dock clipped every step to one line and let its mini-map sit on
  * top of the last steps. The diagram is still used on the Ops page.
  */
-export function PlanChecklist({ steps }: { steps: ChecklistStep[] }) {
+export function PlanChecklist({ steps, status }: { steps: ChecklistStep[]; status?: PlanStatus | string }) {
   const done = steps.filter((s) => s.status === "completed").length;
   const currentId = steps.find((s) => RUNNING.includes(s.status))?.id;
+  // A failed plan is not merely unfinished: say so, or "1 of 3 done" reads as still in progress.
+  const failed = status === "failed";
+  const summary = `${done} of ${steps.length} done`;
 
   return (
     <div className="space-y-3 p-3">
       <div className="space-y-1.5">
-        <p className="text-xs font-medium tabular-nums text-muted-foreground">{`${done} of ${steps.length} done`}</p>
+        <p
+          className={cn(
+            "text-xs font-medium tabular-nums",
+            failed ? "text-status-error-fg" : "text-muted-foreground"
+          )}
+        >
+          {failed ? `Plan failed · ${summary}` : summary}
+        </p>
         {/* Read on demand; the per-step "Step completed" announcements already cover live updates. */}
         <div
           role="progressbar"
@@ -32,11 +42,14 @@ export function PlanChecklist({ steps }: { steps: ChecklistStep[] }) {
           aria-valuemin={0}
           aria-valuemax={steps.length}
           aria-valuenow={done}
-          aria-valuetext={`${done} of ${steps.length} done`}
+          aria-valuetext={failed ? `Plan failed, ${summary}` : summary}
           className="h-1 overflow-hidden rounded-full bg-surface-2"
         >
           <div
-            className="h-full rounded-full bg-primary transition-[width] motion-reduce:transition-none"
+            className={cn(
+              "h-full rounded-full transition-[width] motion-reduce:transition-none",
+              failed ? "bg-status-error" : "bg-primary"
+            )}
             style={{ width: `${steps.length ? (done / steps.length) * 100 : 0}%` }}
           />
         </div>

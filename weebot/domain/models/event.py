@@ -332,6 +332,9 @@ class SessionPresenceEvent(BaseEvent):
     title: str = Field(default="")
     step_count: int = Field(default=0)
     steps_completed: int = Field(default=0)
+    # What the new status allows (SessionStatus.allowed_actions), so a rail or open session view
+    # updates its controls with the status instead of keeping the ones the REST load listed.
+    allowed_actions: list[str] = Field(default_factory=list)
     # The session's owner: the global channel sends the frame only to their rails.
     owner_user_id: str = Field(default="")
 
