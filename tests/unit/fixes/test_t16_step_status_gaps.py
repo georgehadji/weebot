@@ -57,7 +57,11 @@ class _Planner:
     async def update_plan(self, plan, last_step, failure_context=""):
         self.aimed_at = last_step
         steps = [
-            s.model_copy(update={"description": self.rewrite[s.id]}) if s.id in self.rewrite else s
+            (
+                s.model_copy(update={"description": self.rewrite[s.id], "status": PENDING})
+                if s.id in self.rewrite
+                else s
+            )
             for s in plan.steps
             if s.id not in self.drop
         ]
@@ -225,6 +229,33 @@ async def test_a_running_step_the_revision_omits_but_replaces_comes_back_replace
 
     assert [s.id for s in plan.steps] == ["s1", "s2", "s3", "s4"]
     assert plan.steps[1].status is COMPLETED and plan.steps[1].result == REPLACED_BY_PLAN_UPDATE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra", [[], [_step("s4", PENDING)]], ids=["rewrite-only", "plus-new"])
+async def test_a_rewrite_that_reuses_the_running_steps_id_stays_to_run(extra):
+    steps = [_step("s1", COMPLETED, "ok"), _step("s2", StepStatus.RUNNING), _step("s3", PENDING)]
+
+    plan = await _update(steps, _Planner(rewrite={"s2": "new approach"}, add=extra))
+
+    rewritten = next(s for s in plan.steps if s.description == "new approach")
+    assert rewritten.status is PENDING  # not settled in place of the original
+    original = next(s for s in plan.steps if s.description == "do s2")
+    assert original.status is COMPLETED and original.result == REPLACED_BY_PLAN_UPDATE
+    assert len({s.id for s in plan.steps}) == len(plan.steps)  # an update by id hits one step
+
+
+# ── the settled reason keeps the step's own ────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_an_unverified_step_keeps_its_reason_when_settled_failed():
+    steps = [_step("s1", COMPLETED, "ok"), _step("s2", UNVERIFIED, "no evidence for the write")]
+
+    plan = await _update(steps, _Planner())
+
+    assert plan.steps[1].status is FAILED
+    assert "no evidence for the write" in plan.steps[1].result
 
 
 # ── the production path, through the mediator ──────────────────────────────

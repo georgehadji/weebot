@@ -46,22 +46,34 @@ def _settle(plan: Plan, step, status: StepStatus, result: str) -> Plan:
     RUNNING is gone when the revision does not list it again. `update_step_status` does nothing
     for a missing id, which left that step out of the plan and the run free to report success.
     """
-    if any(s.id == step.id for s in plan.steps):
+    same_id = [s for s in plan.steps if s.id == step.id]
+    if any(s.description == step.description for s in same_id):
         return plan.update_step_status(step.id, status, result=result)
+    # Gone, or the planner reused its id for a rewritten step that still has to run: settle a
+    # copy of the original, under a fresh id when the id is taken so a later update by id cannot
+    # reach both.
+    settled = step.model_copy(update={"status": status, "result": result})
+    if same_id:
+        settled = settled.model_copy(update={"id": f"{step.id}~replaced"})
     steps = list(plan.steps)
     first_open = next((i for i, s in enumerate(steps) if not s.is_done()), len(steps))
-    steps.insert(first_open, step.model_copy(update={"status": status, "result": result}))
+    steps.insert(first_open, settled)
     return plan.model_copy(update={"steps": steps})
 
 
-def _open_steps(plan: Plan, skip_id: str) -> set[tuple[str, str]]:
-    """(id, description) of the steps still to run, apart from the one being updated.
+def _open_steps(plan: Plan, step) -> set[tuple[str, str]]:
+    """(id, description) of the steps still to run, apart from *step* as it is now.
 
     A revision replaces a step only if it brings work that was not already queued. The
-    planner takes ids from the LLM's JSON, which often reuses the ids of the pending steps it
-    rewrites, so a new id is not the test; a new (id, description) pair is.
+    planner takes ids from the LLM's JSON, which often reuses the ids of the steps it
+    rewrites, so a new id is not the test; a new (id, description) pair is, and *step* is
+    left out by that pair, so a rewrite that keeps its id still counts.
     """
-    return {(s.id, s.description) for s in plan.steps if not s.is_done() and s.id != skip_id}
+    return {
+        (s.id, s.description)
+        for s in plan.steps
+        if not s.is_done() and (s.id, s.description) != (step.id, step.description)
+    }
 
 
 @register_state(StateId.UPDATING)
@@ -104,11 +116,14 @@ class UpdatingState(FlowState):
                 return
 
         update_success = False
-        open_before = _open_steps(context._plan, last_step.id)
+        open_before = _open_steps(context._plan, last_step)
         # --- Build failure context for planner ---
         failure_msg = ""
         if last_step.status == StepStatus.FAILED and last_step.result:
             failure_msg = f" | Failure: {str(last_step.result)[:500]}"
+        # The step's own reason (failure, or why it was unverified) rides along when the step is
+        # settled FAILED, so the report still says what went wrong.
+        prior_msg = f" | Was: {str(last_step.result)[:500]}" if last_step.result else ""
 
         # ── Phase 7: Tree-of-Thoughts — generate best alternative approach ──
         _tot_alternative = ""
@@ -256,7 +271,7 @@ class UpdatingState(FlowState):
                 StepStatus.RUNNING,
                 StepStatus.UNVERIFIED,
             ):
-                if _open_steps(context._plan, last_step.id) - open_before:
+                if _open_steps(context._plan, last_step) - open_before:
                     context._plan = _settle(
                         context._plan, last_step, StepStatus.COMPLETED, REPLACED_BY_PLAN_UPDATE
                     )
@@ -271,14 +286,14 @@ class UpdatingState(FlowState):
                     context._plan = _leave_unhandled(
                         context._plan,
                         last_step,
-                        f"Plan update added no step to replace it{failure_msg}",
+                        f"Plan update added no step to replace it{prior_msg}",
                     )
         else:
             logger.warning("Plan update did not produce a revised plan; step stays failed")
             context._plan = _leave_unhandled(
                 context._plan,
                 last_step,
-                f"Plan update produced no revision{failure_msg}",
+                f"Plan update produced no revision{prior_msg}",
             )
 
         # ── Phase 2: Post-revision critique (reuses CritiquingState logic) ──
