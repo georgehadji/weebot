@@ -46,9 +46,12 @@ def _step(step_id: str, status: StepStatus, result: str | None = None) -> Step:
 class _Planner:
     """An update that keeps the plan and appends *add* (what Plan.merge does with a revision)."""
 
-    def __init__(self, add: list[Step] | None = None, rewrite: dict | None = None) -> None:
+    def __init__(
+        self, add: list[Step] | None = None, rewrite: dict | None = None, drop: set | None = None
+    ) -> None:
         self.add = add or []
         self.rewrite = rewrite or {}  # step id -> new description, keeping the id
+        self.drop = drop or set()  # step ids the revision leaves out
         self.aimed_at: Step | None = None
 
     async def update_plan(self, plan, last_step, failure_context=""):
@@ -56,6 +59,7 @@ class _Planner:
         steps = [
             s.model_copy(update={"description": self.rewrite[s.id]}) if s.id in self.rewrite else s
             for s in plan.steps
+            if s.id not in self.drop
         ]
         revised = plan.model_copy(update={"steps": steps + self.add})
         yield PlanEvent(status=PlanStatus.UPDATED, plan=plan.merge(revised).model_dump())
@@ -68,10 +72,25 @@ class _SilentPlanner(_Planner):
         yield  # an update that yields no revision
 
 
-async def _update(steps: list[Step], planner: _Planner) -> Plan:
+class _Mediator:
+    """What the production path sends UpdatePlanCommand to: the planner's events, as dicts."""
+
+    def __init__(self, plan: Plan, planner: _Planner) -> None:
+        self.plan, self.planner = plan, planner
+
+    async def send(self, command):
+        step = next(s for s in self.plan.steps if s.id == command.last_step_id)
+        events = [e async for e in self.planner.update_plan(self.plan, step)]
+        events = [e.model_dump() for e in events if isinstance(e, PlanEvent)]
+        return SimpleNamespace(success=True, error=None, data={"events": events})
+
+
+async def _update(steps: list[Step], planner: _Planner, via_mediator: bool = False) -> Plan:
+    plan = Plan(title="t", steps=steps)
     context = SimpleNamespace(
-        _plan=Plan(title="t", steps=steps),
-        _mediator=None,
+        _plan=plan,
+        _mediator=_Mediator(plan, planner) if via_mediator else None,
+        _model="m",
         _planner=planner,
         _plan_history=SimpleNamespace(get_all=lambda: []),
         _plan_critic=None,
@@ -179,6 +198,56 @@ async def test_a_successful_update_that_replaces_it_settles_the_unverified_step(
 
     assert plan.steps[1].status is COMPLETED and plan.steps[1].result == REPLACED_BY_PLAN_UPDATE
     assert [s.id for s in plan.steps if not s.is_done()] == ["s3"]
+
+
+# ── a running step the revision leaves out is not lost ─────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_running_step_the_revision_omits_comes_back_failed():
+    steps = [_step("s1", COMPLETED, "ok"), _step("s2", StepStatus.RUNNING), _step("s3", PENDING)]
+
+    plan = await _update(steps, _Planner(drop={"s2"}))
+
+    assert [(s.id, s.status) for s in plan.steps] == [
+        ("s1", COMPLETED),
+        ("s2", FAILED),
+        ("s3", PENDING),
+    ]
+    assert _finish(plan, "s3").outcome() is PlanOutcome.FAILED
+
+
+@pytest.mark.asyncio
+async def test_a_running_step_the_revision_omits_but_replaces_comes_back_replaced():
+    steps = [_step("s1", COMPLETED, "ok"), _step("s2", StepStatus.RUNNING), _step("s3", PENDING)]
+
+    plan = await _update(steps, _Planner(drop={"s2"}, add=[_step("s4", PENDING)]))
+
+    assert [s.id for s in plan.steps] == ["s1", "s2", "s3", "s4"]
+    assert plan.steps[1].status is COMPLETED and plan.steps[1].result == REPLACED_BY_PLAN_UPDATE
+
+
+# ── the production path, through the mediator ──────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_through_the_mediator_a_revision_that_adds_nothing_leaves_the_failure():
+    steps = [_step("s1", COMPLETED, "ok"), _step("s2", FAILED, "boom"), _step("s3", PENDING)]
+
+    plan = await _update(steps, _Planner(), via_mediator=True)
+
+    assert plan.steps[1].status is FAILED
+    assert _finish(plan, "s3").outcome() is PlanOutcome.FAILED
+
+
+@pytest.mark.asyncio
+async def test_through_the_mediator_a_revision_that_adds_a_step_covers_the_failure():
+    steps = [_step("s1", COMPLETED, "ok"), _step("s2", FAILED, "boom"), _step("s3", PENDING)]
+
+    plan = await _update(steps, _Planner(add=[_step("s4", PENDING)]), via_mediator=True)
+
+    assert plan.steps[1].result == REPLACED_BY_PLAN_UPDATE
+    assert _finish(plan, "s3", "s4").outcome() is PlanOutcome.SUCCEEDED
 
 
 # ── a resumed session sees an unverified step ──────────────────────────────

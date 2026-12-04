@@ -36,7 +36,22 @@ def _leave_unhandled(plan: Plan, step, reason: str) -> Plan:
     """
     if step is None or step.is_done():
         return plan
-    return plan.update_step_status(step.id, StepStatus.FAILED, result=reason)
+    return _settle(plan, step, StepStatus.FAILED, reason)
+
+
+def _settle(plan: Plan, step, status: StepStatus, result: str) -> Plan:
+    """Give *step* its final *status* in *plan*, putting it back if the revision dropped it.
+
+    `Plan.merge` keeps only done and unverified steps from the old plan, so a step that was
+    RUNNING is gone when the revision does not list it again. `update_step_status` does nothing
+    for a missing id, which left that step out of the plan and the run free to report success.
+    """
+    if any(s.id == step.id for s in plan.steps):
+        return plan.update_step_status(step.id, status, result=result)
+    steps = list(plan.steps)
+    first_open = next((i for i, s in enumerate(steps) if not s.is_done()), len(steps))
+    steps.insert(first_open, step.model_copy(update={"status": status, "result": result}))
+    return plan.model_copy(update={"steps": steps})
 
 
 def _open_steps(plan: Plan, skip_id: str) -> set[tuple[str, str]]:
@@ -242,14 +257,16 @@ class UpdatingState(FlowState):
                 StepStatus.UNVERIFIED,
             ):
                 if _open_steps(context._plan, last_step.id) - open_before:
-                    context._plan = context._plan.update_step_status(
-                        last_step.id, StepStatus.COMPLETED, result=REPLACED_BY_PLAN_UPDATE
+                    context._plan = _settle(
+                        context._plan, last_step, StepStatus.COMPLETED, REPLACED_BY_PLAN_UPDATE
                     )
                 else:
                     # A revision that adds no step replaced nothing. Calling the step
                     # "handled" let the run end SUCCEEDED with the failure papered over (T16).
                     logger.warning(
-                        "Plan update added no step to replace %s; it stays failed", last_step.id
+                        "Plan update added no step to replace %s (%s); marking it failed",
+                        last_step.id,
+                        last_step.status.value,
                     )
                     context._plan = _leave_unhandled(
                         context._plan,
