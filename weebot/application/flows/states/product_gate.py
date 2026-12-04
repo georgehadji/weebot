@@ -88,7 +88,7 @@ class ProductGateState(FlowState):
                      this contains the user's response to the WaitForUserEvent.
     """
 
-    status = AgentStatus.PLANNING  # Planning sub-phase — reuses existing status
+    status = AgentStatus.PRODUCT_GATE
 
     def __init__(self, resume_with: str = "") -> None:
         self._resume_with = resume_with
