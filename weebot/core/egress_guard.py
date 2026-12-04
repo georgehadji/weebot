@@ -32,7 +32,7 @@ from typing import Any
 
 from weebot.config.secret_accessor import SecretAccessor
 from weebot.core.durable_state import preserve_unreadable, write_text_atomic
-from weebot.core.jmap_ops import sends_mail
+from weebot.core.jmap_ops import request_sends_mail
 
 _log = logging.getLogger(__name__)
 
@@ -204,14 +204,6 @@ _NOTIFICATION_TOOLS: frozenset[str] = frozenset(
         "schedule_tool",  # can dispatch external webhooks
     }
 )
-
-# atomic_mail JMAP presets that only read. Deliberately an allowlist of reads
-# rather than a denylist of sends: ops_file resolves absolute and
-# credential-dir-relative paths before falling back to bundled presets
-# (adapters/atomicmail/vendor/.../jmap_request.py), so a denylist on the
-# send_mail/reply names would be bypassed by writing the same JSON elsewhere.
-_JMAP_READ_PRESETS: frozenset[str] = frozenset({"list_inbox"})
-
 
 # ---------------------------------------------------------------------------
 # Decision types
@@ -735,14 +727,8 @@ class EgressGuard:
         # creates a draft, so gating on it would over-block. register/help,
         # dry runs and read presets are not egress.
         if tool_lower == "atomic_mail":
-            if args.get("action") != "jmap_request" or args.get("dry_run"):
+            if not request_sends_mail(args):  # judged after $VAR substitution, as sent (R02)
                 return None, False
-            ops_file = str(args.get("ops_file", "")).strip()
-            if ops_file:
-                if ops_file.removesuffix(".json") in _JMAP_READ_PRESETS:
-                    return None, False
-            elif not sends_mail(args.get("ops", ""), args.get("vars")):
-                return None, False  # judged after $VAR substitution, as sent (R02)
             # $TO is the send_mail preset's recipient var. reply.json has no
             # extractable recipient -> None -> classify() treats an unknown
             # destination as first-time and requires approval (fails closed).
