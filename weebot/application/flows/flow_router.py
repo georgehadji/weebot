@@ -15,9 +15,17 @@ import logging
 from typing import Any
 
 from weebot.domain.services.session_lessons import project_key
-from weebot.application.flows.states.base import FlowState
+from weebot.application.flows.states.base import FlowState, StateId, new_state
 from weebot.application.flows.states.executing import ExecutingState
 from weebot.application.flows.states.planning import PlanningState
+from weebot.domain.models.pending_gate import (
+    INBOUND_MAIL,
+    PLAN_APPROVAL,
+    PRODUCT_CLARIFICATION,
+    TOOL_APPROVAL,
+    pending_gate,
+    without_gate,
+)
 from weebot.domain.models.session import Session, SessionStatus
 
 logger = logging.getLogger(__name__)
@@ -43,6 +51,155 @@ def _apply_plan_file(session: Session) -> Session:
     )
 
 
+def _with_extra(session: Session, extra: dict) -> Session:
+    context = session.context.model_copy(update={"extra": extra})
+    return session.model_copy(update={"context": context})
+
+
+def _resume_product_gate(session: Session, prompt: str) -> tuple[FlowState, Session]:
+    """The answer to the product gate's clarifying questions: back into that state with it."""
+    from weebot.application.flows.states.product_gate import ProductGateState
+
+    logger.info("Resuming product gate with user clarification")
+    return ProductGateState(resume_with=prompt), session.without_pending_gate()
+
+
+def _resume_plan_review(session: Session, prompt: str) -> tuple[FlowState, Session]:
+    """The reply to a plan awaiting approval: approve it, change it, or be asked again."""
+    from weebot.application.flows.states.plan_review import _APPROVE_TOKENS
+
+    response = prompt.strip().lower()
+    # The gate is cleared whatever the reply: a decline or a re-ask sets its own state up below.
+    updated = session.without_pending_gate()
+
+    if not response:
+        # Silence is not consent, here as in the user gates below: a resume with no text (a
+        # recovery, an empty /resume body) must not start the plan. Show it and ask again.
+        logger.info("Empty reply at plan review — presenting the plan again")
+        return new_state(StateId.PLAN_REVIEW), updated
+
+    if response in _APPROVE_TOKENS:
+        logger.info("Plan approved by user — proceeding to execution")
+        updated = _apply_plan_file(updated)
+        # Transition from WAITING → RUNNING so the main loop
+        # doesn't break prematurely (it breaks on WAITING).
+        return ExecutingState(), updated.set_status(SessionStatus.RUNNING)
+
+    logger.info("User requested plan modification: %r", prompt[:80])
+    # Set modification context so PlanningState re-runs
+    updated = _with_extra(
+        updated,
+        {
+            **updated.context.extra,
+            "_intent_reviewed": False,
+            "_plan_modification_request": prompt,
+        },
+    )
+    # RUNNING for the same reason the approve branch above states: the
+    # run loop breaks on WAITING (plan_act_flow.py), and PlanReviewState
+    # leaves the session WAITING before it pauses. Without this, asking
+    # for a plan change re-planned once and then halted -- the user saw
+    # a new plan and nothing after it.
+    return PlanningState(), updated.set_status(SessionStatus.RUNNING)
+
+
+def _answer_user_gate(
+    session: Session, gate: str, prompt: str, extra: dict | None
+) -> tuple[FlowState | None, Session]:
+    """The reply to a gate that asked the human a question (mail, constraint, tool approval).
+
+    Without this, the resume fell through to the ordinary resume, which returns ExecutingState
+    without reading `prompt` at all. These gates ask the user to approve *or* to say how they
+    want the content handled, and neither half was honoured: for the inbound-mail gate untrusted
+    email was acted on identically whatever the human typed, which is the one thing ADR 006
+    exists to prevent.
+
+    Returns ``(None, session)`` for an approval, so the caller carries on with the ordinary
+    resume of "as before"; otherwise the state to re-plan in.
+    """
+    from weebot.application.flows.states.plan_review import _APPROVE_TOKENS
+
+    response = prompt.strip().lower()
+    # Merge onto the session's own extra rather than replacing it with the caller's: a caller
+    # that omits the kwarg must not erase every other key.
+    extra_out = without_gate({**session.context.extra, **(extra or {})})
+
+    # An empty answer is deliberately NOT approval: these gates guard untrusted input and
+    # stated constraints, and silence is not consent.
+    approved = response in _APPROVE_TOKENS
+    if gate == TOOL_APPROVAL:
+        # ADR-013: "yes" becomes a single-use grant for the exact call the step paused on,
+        # which the re-run step then consumes; "always" also allowlists a first-time egress host.
+        from weebot.application.services.tool_approval import record_flow_reply
+
+        pending = session.context.get("_tool_approval_pending") or {}
+        approved = record_flow_reply(session.id, pending, prompt, approve_tokens=_APPROVE_TOKENS)
+        extra_out["_tool_approval_pending"] = None
+    if approved:
+        logger.info("User approved the %s gate — resuming execution", gate)
+        # Clear the marker and fall through to the ordinary resume logic rather than returning
+        # ExecutingState here. Approval means "carry on as before", and the branches there
+        # already know what "as before" is -- they check that a plan exists and is incomplete
+        # first. Short-circuiting would resume execution for a session with no plan to execute.
+        return None, _with_extra(session, extra_out)
+
+    logger.info(
+        "User did not approve the %s gate (%r) — re-planning with their instruction",
+        gate,
+        prompt[:80],
+    )
+    extra_out["_intent_reviewed"] = False
+    extra_out["_plan_modification_request"] = prompt
+    updated = _with_extra(session, extra_out)
+    # The plan that tripped the gate is being discarded, so the per-step acks recorded against
+    # it must not survive into its replacement. Step ids are positional (`step-N`, planner.py),
+    # so a re-planned step-3 would inherit the old step-3's ack and skip the very gate the user
+    # just refused.
+    for key in list(updated.context.facts):
+        if key.startswith("constraint_gate_ack:"):
+            updated = updated.set_fact(key, False)
+    # Declining must not disarm the mail gate either. The fetched message is still in the
+    # transcript and is about to be handed to the planner, so whatever the new plan does with
+    # it has to be gated again. The gate cleared this flag before pausing, which is right for
+    # approval and wrong for a refusal.
+    if gate == INBOUND_MAIL:
+        updated = updated.set_fact("atomic_mail_inbound_pending", True)
+    # RUNNING: the run loop breaks on WAITING, so PlanningState while still WAITING would
+    # re-plan once and then halt, and the user would get a new plan and silence.
+    return PlanningState(), updated.set_status(SessionStatus.RUNNING)
+
+
+def _resume_with_plan_state(session: Session, prompt: str) -> tuple[FlowState, Session]:
+    """No gate is pending: resume the plan as it stands, or plan (answering a pre-plan question)."""
+    last_plan = session.get_last_plan()
+
+    if last_plan is not None and not last_plan.is_complete():
+        logger.info("Resuming session %s with existing plan", session.id)
+        if session.status == SessionStatus.WAITING:
+            session = session.set_status(SessionStatus.RUNNING)
+        return ExecutingState(), session
+
+    if session.status == SessionStatus.WAITING and last_plan is not None:
+        logger.info("Session %s was waiting, resuming execution", session.id)
+        session = session.set_status(SessionStatus.RUNNING)
+        return ExecutingState(), session
+
+    # WAITING with no plan: the answer to a pre-plan question (intent
+    # review). Still WAITING, the run loop breaks right after planning.
+    # The answer alone is not the task, so it is kept for PlanningState to
+    # plan together with the original task (with_clarification). TaskRunner sets
+    # RUNNING before the flow starts, so the asked question is read from the
+    # events, not from the status.
+    if session.status == SessionStatus.WAITING:
+        session = session.set_status(SessionStatus.RUNNING)
+    asked = any(getattr(e, "type", "") == "wait_for_user" for e in session.events)
+    if prompt.strip() and asked and prompt.strip() != (session.context.original_task or ""):
+        session = _with_extra(
+            session, {**session.context.extra, "_clarification_answer": prompt}
+        )
+    return PlanningState(), session
+
+
 class FlowRouter:
     """Resolves the initial flow state based on session context and plan status."""
 
@@ -52,175 +209,28 @@ class FlowRouter:
     ) -> tuple[FlowState, Session]:
         """Determine the initial flow state for a session.
 
-        Priority:
-        0. If product_gate_pending is set, route back to ProductGateState
-           with the user's clarification.
-        1. If plan_pending_approval is set, route based on user response.
-        2. If _user_gate_pending is set, route based on user response.
-        3. If an incomplete plan exists, resume execution.
-        4. If the session was WAITING with a plan, resume execution.
-        5. Otherwise, start fresh planning.
+        The session's pending gate (``pending_gate``; legacy flags are read too) decides how the
+        reply is routed:
+
+        - product clarification: back into ProductGateState with the user's clarification;
+        - plan approval: approve, change the plan, or (an empty reply) ask again;
+        - a user gate (mail, constraint, tool approval): approve and carry on, or re-plan;
+        - no gate: resume an incomplete plan, or a WAITING session with a plan, else plan.
 
         Returns:
             (FlowState, Session) — the state to transition to, and the
-            (possibly mutated) session with context flags updated.
+            (possibly mutated) session with the pending gate cleared.
         """
-        # Priority 0: Product gate clarification pending
-        product_gate_pending = session.context.get("_product_gate_pending")
-        if product_gate_pending:
-            from weebot.application.flows.states.product_gate import ProductGateState
-
-            # Clear the pending flag
-            extra_out = {**(extra or {}), "_product_gate_pending": False}
-            updated = session.model_copy(
-                update={"context": session.context.model_copy(update={"extra": extra_out})}
-            )
-            logger.info("Resuming product gate with user clarification")
-            return ProductGateState(resume_with=prompt), updated
-
-        plan_pending_approval = session.context.get("plan_pending_approval")
-
-        if plan_pending_approval:
-            from weebot.application.flows.states.plan_review import _APPROVE_TOKENS
-
-            response = prompt.strip().lower()
-
-            # Clear the approval flag regardless of outcome
-            extra_out = {**(extra or {}), "plan_pending_approval": False}
-            updated = session.model_copy(
-                update={"context": session.context.model_copy(update={"extra": extra_out})}
-            )
-
-            if response in _APPROVE_TOKENS or not response:
-                logger.info("Plan approved by user — proceeding to execution")
-                updated = _apply_plan_file(updated)
-                # Transition from WAITING → RUNNING so the main loop
-                # doesn't break prematurely (it breaks on WAITING).
-                updated = updated.set_status(SessionStatus.RUNNING)
-                return ExecutingState(), updated
-
-            logger.info("User requested plan modification: %r", prompt[:80])
-            # Set modification context so PlanningState re-runs
-            extra_out["_intent_reviewed"] = False
-            extra_out["_plan_modification_request"] = prompt
-            updated = session.model_copy(
-                update={"context": session.context.model_copy(update={"extra": extra_out})}
-            )
-            # RUNNING for the same reason the approve branch above states: the
-            # run loop breaks on WAITING (plan_act_flow.py), and PlanReviewState
-            # leaves the session WAITING before it pauses. Without this, asking
-            # for a plan change re-planned once and then halted -- the user saw
-            # a new plan and nothing after it.
-            return PlanningState(), updated.set_status(SessionStatus.RUNNING)
-
-        # Priority 2: a gate asked the human a question and is awaiting the answer.
-        #
-        # Without this, the resume fell through to the branch below, which
-        # returns ExecutingState without reading `prompt` at all. Both gates
-        # that set this flag ask the user to approve *or* to say how they want
-        # the content handled, and neither half was honoured: the description
-        # was discarded, and no answer declined. For the inbound-mail gate that
-        # meant untrusted email was acted on identically whatever the human
-        # typed, which is the one thing ADR 006 exists to prevent.
-        user_gate = session.context.get("_user_gate_pending")
-        if user_gate:
-            from weebot.application.flows.states.plan_review import _APPROVE_TOKENS
-
-            response = prompt.strip().lower()
-            # Merge onto the session's own extra rather than replacing it with
-            # the caller's. The two branches above spell this `{**(extra or
-            # {}), ...}`, which erases every other key when a caller omits the
-            # kwarg -- latent only because the one production caller passes it.
-            extra_out = {**session.context.extra, **(extra or {}), "_user_gate_pending": None}
-
-            # An empty answer is deliberately NOT approval here, though the
-            # plan-approval path above accepts it as one. These gates guard
-            # untrusted input and stated constraints: silence is not consent.
-            approved = response in _APPROVE_TOKENS
-            if user_gate == "tool_approval":
-                # ADR-013: "yes" becomes a single-use grant for the exact call
-                # the step paused on, which the re-run step then consumes;
-                # "always" also allowlists a first-time egress host.
-                from weebot.application.services.tool_approval import record_flow_reply
-
-                pending = session.context.get("_tool_approval_pending") or {}
-                approved = record_flow_reply(
-                    session.id, pending, prompt, approve_tokens=_APPROVE_TOKENS
-                )
-                extra_out["_tool_approval_pending"] = None
-            if approved:
-                logger.info("User approved the %s gate — resuming execution", user_gate)
-                # Clear the flag and fall through to the ordinary resume logic
-                # below rather than returning ExecutingState here. Approval
-                # means "carry on as before", and the branches below already
-                # know what "as before" is -- they check that a plan exists and
-                # is incomplete first. Short-circuiting would resume execution
-                # for a session with no plan to execute, a state the router
-                # could not previously produce.
-                session = session.model_copy(
-                    update={"context": session.context.model_copy(update={"extra": extra_out})}
-                )
-            else:
-                logger.info(
-                    "User did not approve the %s gate (%r) — re-planning with their instruction",
-                    user_gate,
-                    prompt[:80],
-                )
-                extra_out["_intent_reviewed"] = False
-                extra_out["_plan_modification_request"] = prompt
-                updated = session.model_copy(
-                    update={"context": session.context.model_copy(update={"extra": extra_out})}
-                )
-                # The plan that tripped the gate is being discarded, so the
-                # per-step acks recorded against it must not survive into its
-                # replacement. Step ids are positional (`step-N`, planner.py),
-                # so a re-planned step-3 would inherit the old step-3's ack and
-                # skip the very gate the user just refused.
-                for key in list(updated.context.facts):
-                    if key.startswith("constraint_gate_ack:"):
-                        updated = updated.set_fact(key, False)
-                # Declining must not disarm the mail gate either. The fetched
-                # message is still in the transcript and is about to be handed
-                # to the planner, so whatever the new plan does with it has to
-                # be gated again. The gate cleared this flag before pausing,
-                # which is right for approval and wrong for a refusal.
-                if user_gate == "inbound_mail":
-                    updated = updated.set_fact("atomic_mail_inbound_pending", True)
-                # RUNNING, for the same reason the approve branch of Priority 1
-                # says: the run loop breaks on WAITING. Returning PlanningState
-                # while still WAITING re-plans once and then halts, so the user
-                # gets a new plan and silence. Priority 1's own decline branch
-                # has this defect too and is fixed with it, just below.
-                return PlanningState(), updated.set_status(SessionStatus.RUNNING)
-
-        last_plan = session.get_last_plan()
-
-        if last_plan is not None and not last_plan.is_complete():
-            logger.info("Resuming session %s with existing plan", session.id)
-            if session.status == SessionStatus.WAITING:
-                session = session.set_status(SessionStatus.RUNNING)
-            return ExecutingState(), session
-
-        if session.status == SessionStatus.WAITING and last_plan is not None:
-            logger.info("Session %s was waiting, resuming execution", session.id)
-            session = session.set_status(SessionStatus.RUNNING)
-            return ExecutingState(), session
-
-        # WAITING with no plan: the answer to a pre-plan question (intent
-        # review). Still WAITING, the run loop breaks right after planning.
-        # The answer alone is not the task, so it is kept for PlanningState to
-        # plan together with the original task (with_clarification). TaskRunner sets
-        # RUNNING before the flow starts, so the asked question is read from the
-        # events, not from the status.
-        if session.status == SessionStatus.WAITING:
-            session = session.set_status(SessionStatus.RUNNING)
-        asked = any(getattr(e, "type", "") == "wait_for_user" for e in session.events)
-        if prompt.strip() and asked and prompt.strip() != (session.context.original_task or ""):
-            extra_out = {**session.context.extra, "_clarification_answer": prompt}
-            session = session.model_copy(
-                update={"context": session.context.model_copy(update={"extra": extra_out})}
-            )
-        return PlanningState(), session
+        gate = pending_gate(session.context.extra)
+        if gate == PRODUCT_CLARIFICATION:
+            return _resume_product_gate(session, prompt)
+        if gate == PLAN_APPROVAL:
+            return _resume_plan_review(session, prompt)
+        if gate:
+            routed, session = _answer_user_gate(session, gate, prompt, extra)
+            if routed is not None:
+                return routed, session
+        return _resume_with_plan_state(session, prompt)
 
     @staticmethod
     async def record_misalignment(session: Session, prompt: str, journal: Any = None) -> None:

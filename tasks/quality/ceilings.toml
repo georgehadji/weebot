@@ -375,7 +375,7 @@ functions_over_150_lines = 23
 # function counts on its own). Plan Q1, Hermes's per-unit rule with this exact-equality
 # mechanism. Measured by: scripts/lint_complexity.py. Set at today's value; lower it as
 # the Phase 0-2 refactors land.
-functions_over_cc_20 = 45
+functions_over_cc_20 = 44
 
 # Functions nested more than 6 blocks deep (if/for/while/try/with/match; an elif is not a
 # level). Measured by: scripts/lint_complexity.py.

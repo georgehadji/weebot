@@ -40,7 +40,7 @@ _BLEARN_DEDUP_WINDOW_S = 30.0
 def mark_user_gate(session, gate: str):
     """Record that the flow is pausing on *gate* and awaiting a human answer.
 
-    The flag lives in ``context.extra`` because that is the store
+    The marker lives in ``context.extra`` because that is the store
     ``SessionContext.get`` reads -- it checks declared fields and then
     ``extra``, and never ``context.facts``, where ``set_fact`` writes.
     ``FlowRouter.resolve_initial_state`` keys its routing off this, and a gate
@@ -51,9 +51,7 @@ def mark_user_gate(session, gate: str):
     and a state-to-collaborator import would be a cycle the cycle gate counts
     (lazy imports included).
     """
-    new_extra = {**session.context.extra, "_user_gate_pending": gate}
-    new_ctx = session.context.model_copy(update={"extra": new_extra})
-    return session.model_copy(update={"context": new_ctx})
+    return session.with_pending_gate(gate)
 
 
 @dataclass

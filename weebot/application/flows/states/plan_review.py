@@ -30,6 +30,7 @@ from weebot.application.flows.states.base import (  # noqa: F401
     register_state,
 )
 from weebot.domain.models.event import AgentEvent, ErrorEvent, PlanReviewEvent, WaitForUserEvent
+from weebot.domain.models.pending_gate import PLAN_APPROVAL
 
 _log = logging.getLogger(__name__)
 
@@ -98,13 +99,11 @@ class PlanReviewState(FlowState):
         # WAITING, BEFORE the review event goes out: a client that approves the moment it
         # sees the plan must find a waiting session, not a running one that takes the
         # "approve" for steering (audit X4). The publisher saves this event first.
-        _new_extra = {**context._session.context.extra, "plan_pending_approval": True}
-        _new_ctx = context._session.context.model_copy(update={"extra": _new_extra})
-        context._session = context._session.model_copy(update={"context": _new_ctx})
-
         from weebot.domain.models.session import SessionStatus
 
-        context._session = context._session.set_status(SessionStatus.WAITING)
+        context._session = context._session.with_pending_gate(PLAN_APPROVAL).set_status(
+            SessionStatus.WAITING
+        )
 
         # Emitted, not only yielded, so it is stamped with the session id, saved
         # and published like the other plan events (F37).

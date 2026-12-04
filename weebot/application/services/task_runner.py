@@ -317,11 +317,15 @@ class TaskRunner:
 
         Refuses while a flow for this session is still running: two callers racing on one
         PENDING session would otherwise start two flows writing the same session.
+
+        A start is a new run, so a pause marker left by an earlier one (a plan review that was
+        cancelled, a run that failed at a gate) is dropped: the task text is not the answer to
+        that question. Answering a waiting session goes through ``resume_session`` instead.
         """
         async with self._lock_for(session.id):
             if self._live_task(session.id) is not None:
                 raise ValueError(f"Session {session.id} is already running")
-            return await self._start_direct(session, flow_factory)
+            return await self._start_direct(session.without_pending_gate(), flow_factory)
 
     async def enqueue_session(
         self, session: Session, flow_factory: FlowFactory, priority: int = 5
