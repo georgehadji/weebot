@@ -399,7 +399,7 @@ class Session(BaseModel):
         # Also reconciles step statuses from StepEvents that occurred
         # after the last PlanEvent.
         from .event import PlanEvent, StepEvent
-        from .plan import Plan, StepStatus as PS
+        from .plan import STEP_EVENT_STATUS, Plan
 
         last_plan = None
         last_plan_idx = -1
@@ -416,13 +416,7 @@ class Session(BaseModel):
         # Apply step statuses from StepEvents after the last plan
         for event in self.events[last_plan_idx + 1 :]:
             if isinstance(event, StepEvent) and event.step_id:
-                status_map = {
-                    "started": PS.RUNNING,
-                    "running": PS.RUNNING,
-                    "completed": PS.COMPLETED,
-                    "failed": PS.FAILED,
-                }
-                new_status = status_map.get(event.status)
+                new_status = STEP_EVENT_STATUS.get(event.status)
                 if new_status is not None:
                     last_plan = last_plan.update_step_status(event.step_id, new_status)
 

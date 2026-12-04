@@ -21,6 +21,20 @@ class StepStatus(str, Enum):
     UNVERIFIED = "unverified"  # executed, but evidence did not support completion
 
 
+# How a StepEvent's status folds back into a stored plan on resume. One table, because the
+# indexed lookup (`SessionMemory.find_last_plan`) and the scan fallback (`Session.get_last_plan`)
+# each kept their own copy. `unverified` has no emitter yet: the evidence gate records it in a
+# PlanEvent, which resume reads directly. The entry keeps the table complete for the day a
+# StepEvent carries it, instead of dropping the step back to its planned status.
+STEP_EVENT_STATUS: dict[str, StepStatus] = {
+    "started": StepStatus.RUNNING,
+    "running": StepStatus.RUNNING,
+    "completed": StepStatus.COMPLETED,
+    "failed": StepStatus.FAILED,
+    "unverified": StepStatus.UNVERIFIED,
+}
+
+
 class PlanStatus(str, Enum):
     CREATED = "created"
     UPDATED = "updated"
