@@ -14,12 +14,12 @@ commit: 843c84c2
 The abstract base for one step of the Plan-Act state machine, plus the 14 state classes under `weebot/application/flows/states/`. A state is an object with one async-generator method; it moves the machine by calling `context.set_state(next)`.
 
 ## Why this shape
-States are classes so each owns its status and transitions, and `PlanActFlow.set_state` needs no hard-coded table (`states/base.py:58-61`, `plan_act_flow.py:291-295`). A state gets the whole `PlanActFlow` as `context` and reaches into its private attributes (`context._session`, `context._plan`, `context._plan_critic`), so states are tightly bound to the flow, not independent units. A state names its successor by `StateId` through a registry (`new_state(StateId.X)`, `states/base.py:78-116`), so the registered states import no sibling (plan 3.6; the import cycle is gone, `tests/unit/application/flows/test_state_registry.py`). Nine classes register with `@register_state`. `CompletedState`, `MetaAnalysisState`, `ProductGateState`, `IdleState` and `ChatMessageState` do not (`StateId.COMPLETED` has no class); the code that reaches them imports them directly (`summarizing.py:24` to MetaAnalysis, `meta_analysis.py:94` to Verifying, `verifying.py:69` to Completed, `product_gate.py:96` to Planning, `idle.py:34` to ChatMessage, `_run_prologue.py:128-130` to ProductGate).
+States are classes so each owns its status and transitions, and `PlanActFlow.set_state` needs no hard-coded table (`FlowState.status` in `states/base.py`, `plan_act_flow.py:291-295`). A state gets the whole `PlanActFlow` as `context` and reaches into its private attributes (`context._session`, `context._plan`, `context._plan_critic`), so states are tightly bound to the flow, not independent units. A state names its successor by `StateId` through a registry (`new_state(StateId.X)`, the registry in `states/base.py`), so the registered states import no sibling (plan 3.6; the import cycle is gone, `tests/unit/application/flows/test_state_registry.py`). Ten classes register with `@register_state`, one per `StateId`, `CompletedState` included. `MetaAnalysisState`, `ProductGateState`, `IdleState` and `ChatMessageState` do not; the code that reaches them imports them directly (`summarizing.py:24` to MetaAnalysis, `meta_analysis.py:94` to Verifying, `verifying.py:69` to Completed, `product_gate.py:96` to Planning, `idle.py:34` to ChatMessage, `_run_prologue.py:128-130` to ProductGate).
 
 ## Shape
-- `FlowState.execute(context, prompt)` → `AsyncGenerator[AgentEvent, None]`, abstract (`base.py:55-66`). `MetaAnalysisState` is a plain coroutine instead; the run loop accepts both (`plan_act_flow.py:437-441`).
-- `status: AgentStatus` class attribute (`base.py:61`); enum values idle, planning, executing, reviewing, updating, verifying, summarizing, completed (`base.py:15-25`). Several sub-states reuse `PLANNING` on purpose (`critiquing.py:38`, `plan_review.py:59`, `premortem.py:38`, `product_gate.py:90`).
-- `task_text(context, prompt)` (`base.py:28`): returns the turn prompt, or falls back to `_original_task` / `last_prompt`, because the run loop empties `prompt` after the first state yields (`_run_prologue.py:80`, `plan_act_flow.py:433`).
+- `FlowState.execute(context, prompt)` → `AsyncGenerator[AgentEvent, None]`, abstract (`FlowState` in `base.py`). `MetaAnalysisState` is a plain coroutine instead; the run loop accepts both (`plan_act_flow.py:437-441`).
+- `status: AgentStatus` class attribute (`FlowState.status` in `base.py`); every PlanActFlow state reports its own value, and a registered state's value equals its `StateId` (`tests/unit/application/flows/test_state_table.py`). `ChatMessageState` inherits `idle` (ChatFlow only).
+- `task_text(context, prompt)` (`states/base.py`): returns the turn prompt, or falls back to `_original_task` / `last_prompt`, because the run loop empties `prompt` after the first state yields (`_run_prologue.py:80`, `plan_act_flow.py:433`).
 
 Transitions, from every `set_state` call in `states/` (grep, 2026-10-24):
 
@@ -28,7 +28,7 @@ Transitions, from every `set_state` call in `states/` (grep, 2026-10-24):
 | Planning | Summarizing (no steps, `planning.py:293`); Critiquing (`planning.py:342`); `next_state_after_plan()` (`planning.py:345`) |
 | Critiquing | `next_state_after_plan()` (`critiquing.py:54, 59`); Premortem (`critiquing.py:109,115,123`); Planning (`critiquing.py:133`) |
 | Premortem | `next_state_after_plan()` (`premortem.py:48, 56, 90`) |
-| `next_state_after_plan()` | `ExecutingState` if `settings.plan_review_enabled` is false, else `PlanReviewState` (`base.py:125-135`) |
+| `next_state_after_plan()` | `ExecutingState` if `settings.plan_review_enabled` is false, else `PlanReviewState` (`next_state_after_plan` in `states/base.py`) |
 | PlanReview | Executing (`plan_review.py:68, 82`); otherwise sets WAITING and the `plan_approval` pending gate (`pending_gate`; `plan_pending_approval` before T14) and pauses; an empty reply re-enters this state to ask again (`plan_review.py:106, 118`) |
 | ProductGate | Planning (`product_gate.py:104, 110,215`) |
 | Executing | Verifying, Updating, Executing, Planning (`executing.py:104`; the evidence gate, `evidence_gate.py:51,57`, sends Executing or Updating); Reviewing when `_code_reviewer` is set, the step is a code step and `retry_count < _MAX_REVIEW_RETRIES_GATE` (`weebot/application/flows/states/_step_outcome.py:417-437`) |
@@ -39,6 +39,27 @@ Transitions, from every `set_state` call in `states/` (grep, 2026-10-24):
 | Verifying | Completed (`verifying.py:[stale 71-228]`) |
 
 `IdleState` → `ChatMessageState` (`idle.py:36`) are used by `ChatFlow` (`chat_flow.py:89,113,118`), not by `PlanActFlow`.
+
+Generated from the code, not by hand (`python scripts/gen_state_table.py`; `tests/unit/application/flows/test_state_table.py` fails when this block is stale). Successors are the states a class reaches through `new_state`, a direct construction or `next_state_after_plan()`, including its helper functions. Transitions made outside the states package are not listed: the session budget stops a run in `CompletedState` (`collaborators/session_budget.py`), and FlowRouter chooses the entry state.
+
+<!-- state-table:start (generated by scripts/gen_state_table.py; do not edit) -->
+| State | `AgentStatus` | `StateId` | Successors |
+|---|---|---|---|
+| `CompletedState` | `completed` | `completed` | (none) |
+| `CritiquingState` | `critiquing` | `critiquing` | `ExecutingState`, `PlanReviewState`, `PlanningState`, `PremortmState` |
+| `ExecutingState` | `executing` | `executing` | `PlanningState`, `ReviewingState`, `UpdatingState`, `VerifyingState` |
+| `PlanReviewState` | `plan_review` | `plan_review` | `ExecutingState` |
+| `PlanningState` | `planning` | `planning` | `CritiquingState`, `ExecutingState`, `PlanReviewState`, `SummarizingState` |
+| `PremortmState` | `premortem` | `premortem` | `ExecutingState`, `PlanReviewState` |
+| `ReviewingState` | `reviewing` | `reviewing` | `ExecutingState`, `UpdatingState` |
+| `SummarizingState` | `summarizing` | `summarizing` | `MetaAnalysisState` |
+| `UpdatingState` | `updating` | `updating` | `ExecutingState` |
+| `VerifyingState` | `verifying` | `verifying` | `CompletedState` |
+| `ChatMessageState` | `idle` | (direct) | (none) |
+| `IdleState` | `idle` | (direct) | `ChatMessageState` |
+| `MetaAnalysisState` | `meta_analyzing` | (direct) | `VerifyingState` |
+| `ProductGateState` | `product_gate` | (direct) | `PlanningState` |
+<!-- state-table:end -->
 
 ## Connected to
 - **Owned by** `PlanActFlow` (`_state`). **Entry state** chosen by FlowRouter.

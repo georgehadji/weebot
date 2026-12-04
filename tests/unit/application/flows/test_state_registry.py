@@ -27,8 +27,9 @@ _EXPECTED_NAMES = {
     StateId.UPDATING: "UpdatingState",
     StateId.REVIEWING: "ReviewingState",
     StateId.SUMMARIZING: "SummarizingState",
+    StateId.COMPLETED: "CompletedState",
 }
-_BUILDABLE = [s for s in StateId if s is not StateId.COMPLETED]
+_BUILDABLE = list(StateId)
 
 
 @pytest.mark.parametrize("state_id", _BUILDABLE)
