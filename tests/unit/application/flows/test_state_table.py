@@ -38,6 +38,14 @@ def test_the_card_holds_the_generated_table():
     assert gen.current() == gen.render(), "run `python scripts/gen_state_table.py`"
 
 
+def test_a_new_state_call_without_a_literal_state_id_is_an_error_not_a_gap(tmp_path):
+    src = tmp_path / "state.py"
+    src.write_text("def go(context, next_id):\n    context.set_state(new_state(next_id))\n")
+    reach = gen._Reach({"EXECUTING": "ExecutingState"}, set())
+    with pytest.raises(ValueError, match="literal StateId"):
+        reach.walk(src, reach.tree(src))
+
+
 def test_every_state_id_has_a_class():
     assert set(_STATES) == set(StateId)
     assert state_class(StateId.COMPLETED).__name__ == "CompletedState"
