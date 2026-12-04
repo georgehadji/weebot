@@ -56,7 +56,7 @@ _APPROVE_TOKENS = frozenset(
 class PlanReviewState(FlowState):
     """Pauses execution for the user to review the proposed plan."""
 
-    status = AgentStatus.PLANNING  # reuse PLANNING — no new enum value needed
+    status = AgentStatus.PLAN_REVIEW
 
     def __init__(self, min_steps: int = 1) -> None:
         self._min_steps = min_steps

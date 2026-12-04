@@ -16,12 +16,17 @@ class AgentStatus(str, Enum):
     """Status of the Plan-Act flow state machine."""
 
     IDLE = "idle"
+    PRODUCT_GATE = "product_gate"
     PLANNING = "planning"
+    CRITIQUING = "critiquing"
+    PREMORTEM = "premortem"
+    PLAN_REVIEW = "plan_review"
     EXECUTING = "executing"
     REVIEWING = "reviewing"  # Per-step code review after execution
     UPDATING = "updating"
     VERIFYING = "verifying"
     SUMMARIZING = "summarizing"
+    META_ANALYZING = "meta_analyzing"
     COMPLETED = "completed"
 
 

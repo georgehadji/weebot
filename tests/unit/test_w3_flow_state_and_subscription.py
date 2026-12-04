@@ -169,8 +169,8 @@ class TestEveryFlowStateDeclaresAStatus:
     def test_meta_analysis_state_specifically(self):
         from weebot.application.flows.states.meta_analysis import MetaAnalysisState
 
-        assert MetaAnalysisState.status is AgentStatus.SUMMARIZING
-        assert MetaAnalysisState.status.value == "summarizing"
+        assert MetaAnalysisState.status is AgentStatus.META_ANALYZING
+        assert MetaAnalysisState.status.value == "meta_analyzing"
 
 
 class TestUnsubscribeAcceptsBoundMethods:

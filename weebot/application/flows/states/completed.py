@@ -14,7 +14,13 @@ if TYPE_CHECKING:
 from weebot.application.agents.executor._session_scope import get_session_scope
 from weebot.application.flows.states._dead_end import fail_run
 from weebot.application.flows.states._step_outcome import set_replans
-from weebot.application.flows.states.base import AgentStatus, FlowState, task_text
+from weebot.application.flows.states.base import (
+    AgentStatus,
+    FlowState,
+    StateId,
+    register_state,
+    task_text,
+)
 from weebot.domain.models.event import AgentEvent, DoneEvent, ErrorEvent, PlanEvent
 from weebot.domain.models.plan import PlanOutcome, PlanStatus, StepStatus
 from weebot.domain.models.session import SessionStatus
@@ -157,6 +163,7 @@ async def _run_dream_scan(dreamer=None, event_store=None, idea_gate=None) -> Non
         logger.debug("Dream scan background task failed", exc_info=True)
 
 
+@register_state(StateId.COMPLETED)
 class CompletedState(FlowState):
     """Final state marking the end of the Plan-Act flow."""
 
