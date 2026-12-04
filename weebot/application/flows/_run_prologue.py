@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from weebot.application.flows.collaborators.tool_assembler import ToolAssembler
 from weebot.application.flows.flow_router import FlowRouter
 from weebot.application.flows.states.executing import ExecutingState
+from weebot.application.flows.states.plan_review import PlanReviewState
 from weebot.application.flows.states.planning import PlanningState
 from weebot.domain.services.continuation_detector import ContinuationDetector
 
@@ -131,6 +132,10 @@ async def begin_run(flow: PlanActFlow, prompt: str) -> str:
             flow.set_state(ProductGateState())
         else:
             flow.set_state(initial_state)
+    elif isinstance(initial_state, PlanReviewState):
+        # An empty reply at plan review: present the same plan and ask again.
+        flow._plan = flow._session.get_last_plan()
+        flow.set_state(initial_state)
     else:
         flow.set_state(initial_state)
     # ────────────────────────────────────────────────────────────────────

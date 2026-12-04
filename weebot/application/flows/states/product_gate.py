@@ -30,6 +30,7 @@ from collections.abc import AsyncGenerator
 if TYPE_CHECKING:
     from weebot.application.flows.plan_act_flow import PlanActFlow
 from weebot.application.flows.states.base import AgentStatus, FlowState
+from weebot.domain.models.pending_gate import PRODUCT_CLARIFICATION, without_gate
 from weebot.domain.models.event import (
     AgentEvent,
     ProductGateReviewEvent,
@@ -158,9 +159,7 @@ class ProductGateState(FlowState):
             )
 
             # Mark gate as pending in session context so FlowRouter re-enters this state
-            _new_extra = {**context._session.context.extra, "_product_gate_pending": True}
-            _new_ctx = context._session.context.model_copy(update={"extra": _new_extra})
-            context._session = context._session.model_copy(update={"context": _new_ctx})
+            context._session = context._session.with_pending_gate(PRODUCT_CLARIFICATION)
 
             # Mark session as WAITING so resume works even if the caller
             # is killed before processing the WaitForUserEvent.
@@ -189,7 +188,7 @@ class ProductGateState(FlowState):
         # ── High confidence → store ProductContext, proceed to planning ──
         _extra = dict(context._session.context.extra)
         _extra["product_context"] = product_ctx.model_dump(mode="json")
-        _extra.pop("_product_gate_pending", None)  # Clear any pending flag
+        _extra = without_gate(_extra)  # no gate is pending past this point
         _new_ctx = context._session.context.model_copy(update={"extra": _extra})
         context._session = context._session.model_copy(update={"context": _new_ctx})
 

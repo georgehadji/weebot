@@ -31,6 +31,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from weebot.domain.models.pending_gate import pending_gate
 from weebot.application.flows.plan_act_flow import PlanActFlow
 from weebot.application.flows.states.executing import ExecutingState
 from weebot.domain.models.event import WaitForUserEvent
@@ -123,7 +124,7 @@ async def test_the_routing_flag_reaches_the_database(repo, monkeypatch):
     await _drive_to_gate(ctx)
 
     reloaded = await repo.load_session("seam-flag")
-    assert reloaded.context.get("_user_gate_pending") == "inbound_mail"
+    assert pending_gate(reloaded.context.extra) == "inbound_mail"
 
 
 @pytest.mark.asyncio
@@ -194,7 +195,7 @@ async def test_constraint_gate_pause_reaches_the_database(repo, monkeypatch):
 
     reloaded = await repo.load_session("seam-constraint")
     assert reloaded.status is SessionStatus.WAITING
-    assert reloaded.context.get("_user_gate_pending") == "constraint"
+    assert pending_gate(reloaded.context.extra) == "constraint"
     assert reloaded.get_fact("constraint_gate_ack:s1")
 
 

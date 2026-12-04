@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from weebot.domain.models.pending_gate import pending_gate
 from weebot.application.cqrs.base import CommandResult
 from weebot.application.flows.plan_act_flow import PlanActFlow
 from weebot.application.flows.states._execution_gates import _constraint_gate, _inbound_mail_gate
@@ -107,7 +108,7 @@ async def test_inbound_mail_gate_does_not_pause_in_auto():
 
     assert event is None, "no WaitForUserEvent in AUTO"
     assert not flow._session.get_fact("atomic_mail_inbound_pending"), "the gate clears the flag"
-    assert flow._session.context.get("_user_gate_pending") is None, "nothing is waiting"
+    assert pending_gate(flow._session.context.extra) is None, "nothing is waiting"
 
 
 @pytest.mark.asyncio
@@ -130,7 +131,7 @@ async def test_constraint_gate_does_not_pause_in_auto(monkeypatch):
 
     assert event is None, "the step proceeds without asking"
     assert flow._session.get_fact(f"constraint_gate_ack:{step.id}"), "the violation is acknowledged"
-    assert flow._session.context.get("_user_gate_pending") is None
+    assert pending_gate(flow._session.context.extra) is None
 
 
 async def _noop_async(*_args, **_kwargs) -> None:
@@ -166,7 +167,7 @@ async def test_a_hitl_step_is_completed_not_paused_in_auto():
 
     assert _step(flow).status == StepStatus.COMPLETED, "the plan moves on"
     assert flow._session.status != SessionStatus.WAITING, "AUTO never leaves the session waiting"
-    assert flow._session.context.get("_user_gate_pending") is None
+    assert pending_gate(flow._session.context.extra) is None
 
 
 @pytest.mark.asyncio
