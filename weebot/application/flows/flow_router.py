@@ -74,9 +74,10 @@ def _resume_plan_review(session: Session, prompt: str) -> tuple[FlowState, Sessi
 
     if not response:
         # Silence is not consent, here as in the user gates below: a resume with no text (a
-        # recovery, an empty /resume body) must not start the plan. Show it and ask again.
+        # recovery, an empty /resume body) must not start the plan. Show it and ask again,
+        # with the user's edits to the plan file applied: the review rewrites that file.
         logger.info("Empty reply at plan review — presenting the plan again")
-        return new_state(StateId.PLAN_REVIEW), updated
+        return new_state(StateId.PLAN_REVIEW), _apply_plan_file(updated)
 
     if response in _APPROVE_TOKENS:
         logger.info("Plan approved by user — proceeding to execution")

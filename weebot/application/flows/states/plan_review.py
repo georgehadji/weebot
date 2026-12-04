@@ -5,10 +5,11 @@ followed by a WaitForUserEvent.  The user types "approve" / "yes" to proceed
 or describes changes; the response is handled by PlanActFlow.run() on resume.
 
 Control flow:
-  1. This state emits events and sets ``plan_pending_approval`` in session context.
-  2. On resume, PlanActFlow.run() reads the flag and the user's response, then
-     routes to ExecutingState (approve) or PlanningState (modify).
-  3. This state is NOT re-entered on resume — the routing is done by run().
+  1. This state emits events and marks the session paused at the ``plan_approval`` gate
+     (``pending_gate`` in session context).
+  2. On resume, FlowRouter reads the gate and the user's response, then routes to
+     ExecutingState (approve), PlanningState (modify) or, for an empty reply, back to this
+     state, which shows the plan again: silence is not approval.
 """
 
 from __future__ import annotations

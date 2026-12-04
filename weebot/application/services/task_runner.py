@@ -655,7 +655,8 @@ class TaskRunner:
             return False
 
         # Clear dead-letter and retry state so the new attempt gets a clean
-        # retry budget.
+        # retry budget. A pause marker from the failed run goes too: the task is not the answer.
+        session = session.without_pending_gate()
         session = _with_extra(
             session, **{_RETRIES_KEY: self._max_session_retries, _FAILURE_KEY: None}
         )

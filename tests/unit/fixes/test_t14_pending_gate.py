@@ -8,10 +8,13 @@ way. An empty reply no longer approves a plan, and a new run does not inherit an
 
 from __future__ import annotations
 
+import logging
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
+from weebot.application.flows._run_prologue import begin_run
 from weebot.application.flows.flow_router import FlowRouter
 from weebot.application.flows.states.executing import ExecutingState
 from weebot.application.flows.states.plan_review import PlanReviewState
@@ -19,7 +22,8 @@ from weebot.application.flows.states.planning import PlanningState
 from weebot.application.flows.states.product_gate import ProductGateState
 from weebot.application.services.task_runner import TaskRunner
 from weebot.application.services.tool_approval import mark_tool_approval_pending
-from weebot.domain.models.event import PlanEvent, ToolApprovalEvent
+from weebot.core import plan_file
+from weebot.domain.models.event import PlanEvent, ToolApprovalEvent, WaitForUserEvent
 from weebot.domain.models.pending_gate import (
     PLAN_APPROVAL,
     PRODUCT_CLARIFICATION,
@@ -145,9 +149,10 @@ class TestRouting:
         assert updated.context.extra["_plan_modification_request"] == "do not send anything"
         assert pending_gate(updated.context.extra) is None
 
-    def test_no_gate_resumes_the_plan(self, mark):
-        state, _ = _route({}, "carry on")
-        assert isinstance(state, ExecutingState)
+
+def test_no_gate_resumes_the_plan():
+    state, _ = _route({}, "carry on")
+    assert isinstance(state, ExecutingState)
 
 
 # ── a new run does not inherit an old pause (M5-D3) ────────────────────────
@@ -184,3 +189,83 @@ async def test_starting_a_run_drops_a_pause_left_by_an_earlier_one(extra):
     await runner._tasks["t14"]
 
     assert seen and pending_gate(seen[0].context.extra) is None
+
+
+@pytest.mark.asyncio
+async def test_rerunning_a_failed_session_drops_its_stale_pause():
+    failed = _session(_marked(PLAN_APPROVAL), SessionStatus.FAILED)
+    state_repo = AsyncMock()
+    # the first load is the failed row; the run's own reload finds it RUNNING again
+    state_repo.load_session = AsyncMock(
+        side_effect=[failed] + [failed.set_status(SessionStatus.RUNNING)] * 5
+    )
+    runner = TaskRunner(state_repo=state_repo, event_bus=AsyncMock())
+    seen: list[Session] = []
+
+    def factory(s: Session):
+        seen.append(s)
+        return _Flow()
+
+    assert await runner.rerun_failed_session("t14", factory)
+    await runner._tasks["t14"]
+
+    assert seen and pending_gate(seen[0].context.extra) is None
+
+
+# ── an empty reply at plan review asks again, through the prologue and the state ──
+
+
+def _flow_for(session: Session) -> SimpleNamespace:
+    """Just what begin_run and PlanReviewState touch of a PlanActFlow."""
+
+    class _Assembler:
+        async def assemble(self, **kwargs):
+            return kwargs["tools"]
+
+    flow = SimpleNamespace(
+        _session=session,
+        _log=logging.getLogger("t14"),
+        _tracing_port=None,
+        _sc_extractor=None,
+        _behavioral_learner=None,
+        _tool_assembler=_Assembler(),
+        _tools=[],
+        _summary_executor=None,
+        _state_repo=None,
+        _hooks=None,
+        _misalignment_journal=None,
+        _emit=AsyncMock(),
+        _plan=None,
+        state=None,
+    )
+    flow.set_state = lambda state: setattr(flow, "state", state)
+    return flow
+
+
+@pytest.mark.asyncio
+async def test_an_empty_reply_pauses_at_plan_review_again_and_keeps_the_users_edits(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr("weebot.core.output_path._PROJECT_ROOT", tmp_path.resolve())
+    session = _session(_marked(PLAN_APPROVAL))
+    plan_file.write(session.id, "T", ["the edited first step", "the edited second step"])
+    flow = _flow_for(session)
+
+    await begin_run(flow, "")
+
+    assert isinstance(flow.state, PlanReviewState)  # not executed
+    assert [s.description for s in flow._plan.steps] == [
+        "the edited first step",
+        "the edited second step",
+    ]
+
+    events = [e async for e in flow.state.execute(flow, "")]
+
+    assert any(isinstance(e, WaitForUserEvent) for e in events)
+    assert flow._session.status is SessionStatus.WAITING
+    assert pending_gate(flow._session.context.extra) == PLAN_APPROVAL
+    # the file the user edits still holds their steps (the review rewrites it from the plan)
+    assert plan_file.read_steps(session.id) == [
+        "the edited first step",
+        "the edited second step",
+    ]
