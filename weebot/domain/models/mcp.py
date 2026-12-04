@@ -14,6 +14,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
+DEFAULT_CALL_TIMEOUT_SECONDS = 120
+
+
 class MCPTransport(str, Enum):
     """Supported MCP transport protocols."""
 
@@ -129,7 +132,10 @@ class MCPServerConfig(BaseModel):
     elicitation_enabled: bool = Field(default=False)
 
     # Timeouts
-    timeout_seconds: int = Field(default=30, ge=5, le=300)
+    timeout_seconds: int = Field(default=30, ge=5, le=300, description="Connect/initialize")
+    call_timeout_seconds: int = Field(
+        default=DEFAULT_CALL_TIMEOUT_SECONDS, ge=1, le=3600, description="One tool call"
+    )
     parallel_calls: bool = Field(default=True, description="Allow concurrent tool calls")
     max_parallel: int = Field(default=5, ge=1, le=100)
 
