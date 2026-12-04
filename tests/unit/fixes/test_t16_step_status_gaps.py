@@ -1,0 +1,165 @@
+"""No path reports success for unrecovered work (T16, audit M4-D2/D3).
+
+Three gaps in how a step's status travels:
+
+* `UpdatingState` looked for the last COMPLETED/FAILED/RUNNING step and skipped UNVERIFIED, so an
+  update triggered by an unverified step was aimed at an earlier, unrelated one.
+* A failed step was marked "Handled by plan update" even when the update added no step to take
+  its place, so the run ended SUCCEEDED with the failure papered over.
+* The two copies of the StepEvent -> StepStatus map dropped `unverified`, so a resumed session
+  never saw a step as unverified.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from weebot.application.flows.states.updating import UpdatingState
+from weebot.domain.models.event import PlanEvent, StepEvent
+from weebot.domain.models.plan import (
+    REPLACED_BY_PLAN_UPDATE,
+    Plan,
+    PlanOutcome,
+    PlanStatus,
+    Step,
+    StepStatus,
+)
+from weebot.domain.models.session import Session
+
+pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
+
+COMPLETED, FAILED, UNVERIFIED, PENDING = (
+    StepStatus.COMPLETED,
+    StepStatus.FAILED,
+    StepStatus.UNVERIFIED,
+    StepStatus.PENDING,
+)
+
+
+def _step(step_id: str, status: StepStatus, result: str | None = None) -> Step:
+    return Step(id=step_id, description=f"do {step_id}", status=status, result=result)
+
+
+class _Planner:
+    """An update that keeps the plan and appends *add* (what Plan.merge does with a revision)."""
+
+    def __init__(self, add: list[Step] | None = None) -> None:
+        self.add = add or []
+        self.aimed_at: Step | None = None
+
+    async def update_plan(self, plan, last_step, failure_context=""):
+        self.aimed_at = last_step
+        revised = plan.model_copy(update={"steps": plan.steps + self.add})
+        yield PlanEvent(status=PlanStatus.UPDATED, plan=plan.merge(revised).model_dump())
+
+
+class _SilentPlanner(_Planner):
+    async def update_plan(self, plan, last_step, failure_context=""):
+        self.aimed_at = last_step
+        return
+        yield  # an update that yields no revision
+
+
+async def _update(steps: list[Step], planner: _Planner) -> Plan:
+    context = SimpleNamespace(
+        _plan=Plan(title="t", steps=steps),
+        _mediator=None,
+        _planner=planner,
+        _plan_history=SimpleNamespace(get_all=lambda: []),
+        _plan_critic=None,
+        _snapshot_plan=MagicMock(),
+        set_state=MagicMock(),
+        _emit=AsyncMock(),
+        _llm=None,
+        _session=SimpleNamespace(id="t16"),
+        _hooks=None,
+        _tools=[],
+    )
+    _ = [event async for event in UpdatingState().execute(context, "")]
+    return context._plan
+
+
+def _finish(plan: Plan, *step_ids: str) -> Plan:
+    for step_id in step_ids:
+        plan = plan.update_step_status(step_id, COMPLETED, result="done")
+    return plan
+
+
+# ── Updating aims at the unverified step ───────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_an_update_after_an_unverified_step_is_aimed_at_that_step():
+    steps = [
+        _step("s1", COMPLETED, "ok"),
+        _step("s2", UNVERIFIED, "no evidence"),
+        _step("s3", PENDING),
+    ]
+    planner = _Planner(add=[_step("s4", PENDING)])
+
+    await _update(steps, planner)
+
+    assert planner.aimed_at is not None and planner.aimed_at.id == "s2"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_update_on_an_unverified_step_does_not_leave_it_to_loop():
+    steps = [_step("s1", COMPLETED, "ok"), _step("s2", UNVERIFIED, "no evidence")]
+
+    plan = await _update(steps, _SilentPlanner())
+
+    assert plan.get_next_step() is None  # nothing left to re-select
+    assert plan.outcome() is PlanOutcome.FAILED
+
+
+# ── a failed step is "handled" only when something replaces it ─────────────
+
+
+@pytest.mark.asyncio
+async def test_an_update_that_adds_no_step_leaves_the_failed_step_failed():
+    steps = [_step("s1", COMPLETED, "ok"), _step("s2", FAILED, "boom"), _step("s3", PENDING)]
+
+    plan = await _update(steps, _Planner())  # the revision adds nothing
+
+    assert plan.steps[1].status is FAILED
+    assert plan.steps[1].result != REPLACED_BY_PLAN_UPDATE
+    assert _finish(plan, "s3").outcome() is PlanOutcome.FAILED
+
+
+@pytest.mark.asyncio
+async def test_an_update_that_adds_a_step_covers_the_failed_one():
+    steps = [_step("s1", COMPLETED, "ok"), _step("s2", FAILED, "boom"), _step("s3", PENDING)]
+
+    plan = await _update(steps, _Planner(add=[_step("s4", PENDING)]))
+
+    assert plan.steps[1].status is COMPLETED and plan.steps[1].result == REPLACED_BY_PLAN_UPDATE
+    assert plan.outcome() is PlanOutcome.INCOMPLETE  # s3 and s4 have not run yet
+    assert _finish(plan, "s3", "s4").outcome() is PlanOutcome.SUCCEEDED
+    assert _finish(plan.update_step_status("s4", FAILED), "s3").outcome() is PlanOutcome.FAILED
+
+
+# ── a resumed session sees an unverified step ──────────────────────────────
+
+
+@pytest.mark.parametrize("indexed", [True, False], ids=["indexed", "scan-fallback"])
+def test_get_last_plan_folds_an_unverified_step_event(indexed):
+    plan = Plan(title="t", steps=[_step("s1", PENDING), _step("s2", PENDING)])
+    events = [
+        PlanEvent(status=PlanStatus.CREATED, plan=plan),
+        StepEvent(step_id="s1", description="do s1", status=COMPLETED),
+        StepEvent(step_id="s2", description="do s2", status=UNVERIFIED),
+    ]
+    session = Session(id="t16")
+    if indexed:
+        for event in events:
+            session = session.add_event(event)
+    else:
+        session = Session(id="t16", events=events)  # no memory index: the scan path
+
+    folded = session.get_last_plan()
+
+    assert [s.status for s in folded.steps] == [COMPLETED, UNVERIFIED]
+    assert folded.outcome() is PlanOutcome.INCOMPLETE

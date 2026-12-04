@@ -51,12 +51,20 @@ class UpdatingState(FlowState):
             yield await fail_run(context, "No plan available during update", "NO_PLAN")
             return
 
-        # Find the most recently completed or failed step
+        # Find the most recently completed, failed, running or unverified step. UNVERIFIED is
+        # what the evidence gate leaves behind before it sends the flow here, so skipping it
+        # aimed the update at an earlier, unrelated step (T16).
         last_step = next(
             (
                 s
                 for s in reversed(context._plan.steps)
-                if s.status in (StepStatus.COMPLETED, StepStatus.FAILED, StepStatus.RUNNING)
+                if s.status
+                in (
+                    StepStatus.COMPLETED,
+                    StepStatus.FAILED,
+                    StepStatus.RUNNING,
+                    StepStatus.UNVERIFIED,
+                )
             ),
             None,
         )
@@ -71,6 +79,7 @@ class UpdatingState(FlowState):
                 return
 
         update_success = False
+        known_step_ids = {s.id for s in context._plan.steps}
         # --- Build failure context for planner ---
         failure_msg = ""
         if last_step.status == StepStatus.FAILED and last_step.result:
@@ -216,9 +225,21 @@ class UpdatingState(FlowState):
         # into a completed step.
         if update_success:
             if last_step and last_step.status in (StepStatus.FAILED, StepStatus.RUNNING):
-                context._plan = context._plan.update_step_status(
-                    last_step.id, StepStatus.COMPLETED, result=REPLACED_BY_PLAN_UPDATE
-                )
+                if any(s.id not in known_step_ids for s in context._plan.steps):
+                    context._plan = context._plan.update_step_status(
+                        last_step.id, StepStatus.COMPLETED, result=REPLACED_BY_PLAN_UPDATE
+                    )
+                else:
+                    # A revision that adds no step replaced nothing. Calling the step
+                    # "handled" let the run end SUCCEEDED with the failure papered over (T16).
+                    logger.warning(
+                        "Plan update added no step to replace %s; it stays failed", last_step.id
+                    )
+                    context._plan = _leave_unhandled(
+                        context._plan,
+                        last_step,
+                        f"Plan update added no step to replace it{failure_msg}",
+                    )
         else:
             logger.warning("Plan update did not produce a revised plan; step stays failed")
             context._plan = _leave_unhandled(
