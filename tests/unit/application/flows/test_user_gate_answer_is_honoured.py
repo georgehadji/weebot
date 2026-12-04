@@ -38,6 +38,7 @@ from weebot.application.flows.states._execution_gates import mark_user_gate as _
 from weebot.application.flows.states.executing import ExecutingState
 from weebot.application.flows.states.planning import PlanningState
 from weebot.domain.models.event import PlanEvent
+from weebot.domain.models.pending_gate import pending_gate
 from weebot.domain.models.plan import Plan, Step
 from weebot.domain.models.session import Session, SessionStatus
 
@@ -77,10 +78,10 @@ def test_the_gate_flag_is_visible_to_the_router(gate):
     routing: the router would not have seen them.
     """
     session = _mark_user_gate(Session(id="s", title="t"), gate)
-    assert session.context.get("_user_gate_pending") == gate
+    assert pending_gate(session.context.extra) == gate
 
-    by_fact = Session(id="s", title="t").set_fact("_user_gate_pending", gate)
-    assert by_fact.context.get("_user_gate_pending") is None
+    by_fact = Session(id="s", title="t").set_fact("pending_gate", {"kind": gate})
+    assert pending_gate(by_fact.context.extra) is None
 
 
 # --------------------------------------------------------------------------
@@ -94,7 +95,7 @@ def test_an_approving_answer_resumes_execution(gate, answer):
     state, updated = _resolve(_waiting_session_at_gate(gate), answer)
     assert isinstance(state, ExecutingState)
     assert updated.status is SessionStatus.RUNNING
-    assert updated.context.get("_user_gate_pending") is None
+    assert pending_gate(updated.context.extra) is None
 
 
 # --------------------------------------------------------------------------
@@ -166,7 +167,7 @@ def test_the_gate_does_not_re_fire_after_it_is_answered(gate, answer):
     survived its own answer would re-ask forever.
     """
     _, updated = _resolve(_waiting_session_at_gate(gate), answer)
-    assert updated.context.get("_user_gate_pending") is None
+    assert pending_gate(updated.context.extra) is None
 
     # The first version of this was `assert not (isinstance(state_2,
     # PlanningState) and answer == "proceed")`, which is vacuously true for

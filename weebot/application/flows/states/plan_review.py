@@ -5,10 +5,11 @@ followed by a WaitForUserEvent.  The user types "approve" / "yes" to proceed
 or describes changes; the response is handled by PlanActFlow.run() on resume.
 
 Control flow:
-  1. This state emits events and sets ``plan_pending_approval`` in session context.
-  2. On resume, PlanActFlow.run() reads the flag and the user's response, then
-     routes to ExecutingState (approve) or PlanningState (modify).
-  3. This state is NOT re-entered on resume — the routing is done by run().
+  1. This state emits events and marks the session paused at the ``plan_approval`` gate
+     (``pending_gate`` in session context).
+  2. On resume, FlowRouter reads the gate and the user's response, then routes to
+     ExecutingState (approve), PlanningState (modify) or, for an empty reply, back to this
+     state, which shows the plan again: silence is not approval.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from weebot.application.flows.states.base import (  # noqa: F401
     register_state,
 )
 from weebot.domain.models.event import AgentEvent, ErrorEvent, PlanReviewEvent, WaitForUserEvent
+from weebot.domain.models.pending_gate import PLAN_APPROVAL
 
 _log = logging.getLogger(__name__)
 
@@ -98,13 +100,11 @@ class PlanReviewState(FlowState):
         # WAITING, BEFORE the review event goes out: a client that approves the moment it
         # sees the plan must find a waiting session, not a running one that takes the
         # "approve" for steering (audit X4). The publisher saves this event first.
-        _new_extra = {**context._session.context.extra, "plan_pending_approval": True}
-        _new_ctx = context._session.context.model_copy(update={"extra": _new_extra})
-        context._session = context._session.model_copy(update={"context": _new_ctx})
-
         from weebot.domain.models.session import SessionStatus
 
-        context._session = context._session.set_status(SessionStatus.WAITING)
+        context._session = context._session.with_pending_gate(PLAN_APPROVAL).set_status(
+            SessionStatus.WAITING
+        )
 
         # Emitted, not only yielded, so it is stamped with the session id, saved
         # and published like the other plan events (F37).

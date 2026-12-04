@@ -17,12 +17,14 @@ Decides which `FlowState` a turn starts in, from the session's pause flags and p
 Extracted from `PlanActFlow.run()` so routing is testable alone (`weebot/application/flows/flow_router.py:1-10`). It returns the state *and* a possibly changed `Session`, so the caller applies flag clearing and status changes in the same step as the transition (`flow_router.py:8-9`, `flow_router.py:50-52`). Resume after a human pause always goes through it, which is why the pause flags live in `session.context.extra`.
 
 ## Shape
+**T14 (after the verified commit):** the three flags below are now one marker, `extra["pending_gate"] = {"kind": ...}` (`weebot/domain/models/pending_gate.py`), written by `Session.with_pending_gate` and read by `pending_gate(extra)`, which still accepts the old flags on rows saved before. The router switches on the kind through one helper per row; the line numbers in this section are those of the verified commit, before the split. An empty reply at plan review is no longer approval: `PlanReviewState` shows the plan again (with the user's file edits applied). `TaskRunner.start_session` and `rerun_failed_session` drop a stale marker.
+
 `resolve_initial_state(session, prompt, extra)` at `flow_router.py:50-223`. Priority order, first match wins:
 
 | # | Condition | Result | Lines |
 |---|---|---|---|
 | 0 | `_product_gate_pending` | `ProductGateState(resume_with=prompt)`, flag cleared | 68-79 |
-| 1 | `plan_pending_approval` | approve token or empty: apply a user-edited plan file, then `ExecutingState` (RUNNING); otherwise `PlanningState` with `_plan_modification_request` (RUNNING) | 81-114 |
+| 1 | `plan_pending_approval` (kind `plan_approval`) | approve token (empty: no longer, see T14 note): apply a user-edited plan file, then `ExecutingState` (RUNNING); otherwise `PlanningState` with `_plan_modification_request` (RUNNING) | 81-114 |
 | 2 | `_user_gate_pending` | for `tool_approval`, `record_flow_reply` decides and issues the grant; approved: flag cleared, falls through to 3/4/5; otherwise `PlanningState` (RUNNING), per-step `constraint_gate_ack:*` facts reset, `atomic_mail_inbound_pending` re-armed if the gate was `inbound_mail` | 116-194 |
 | 3 | last plan exists and is incomplete | `ExecutingState` (WAITING becomes RUNNING) | 196-202 |
 | 4 | session WAITING with a plan | `ExecutingState` (RUNNING) | 204-207 |
@@ -32,7 +34,7 @@ Extracted from `PlanActFlow.run()` so routing is testable alone (`weebot/applica
 - `record_misalignment(session, prompt, journal)` (`flow_router.py:226-246`): best-effort, schedules a journal write, swallows only `ImportError` (`flow_router.py:245-246`).
 
 Two details that look like bugs and are deliberate:
-- An empty answer approves a plan (`flow_router.py:94`) but does **not** approve a gate (`flow_router.py:136-139`): gates guard untrusted input, silence is not consent.
+- At the verified commit an empty answer approved a plan (`flow_router.py:94`) but not a gate (`flow_router.py:136-139`). Since T14 neither does: silence is not consent, and an empty plan-review reply asks again.
 - Every non-approve branch sets the session RUNNING because the run loop breaks on WAITING (`flow_router.py:97-99, 109-114, 189-194`; loop break at `weebot/application/flows/plan_act_flow.py:509-516`).
 
 Which plan an approve runs: the resumed flow takes the plan from the last `PlanEvent` in the session (`Session.get_last_plan`, `weebot/application/flows/_run_prologue.py:109`), not from what `PlanReviewState` showed. A state that replaces `context._plan` must emit a `PlanEvent`, or the reviewed plan and the run diverge. `PlanningState` emits one for the DPPM plan (`weebot/application/flows/states/planning.py:316-318`, F36), `PremortemState` for its risk notes (`states/premortem.py:74`), and `PlanReviewState` emits its `PlanReviewEvent` (`states/plan_review.py:111`, F37).
