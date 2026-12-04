@@ -39,6 +39,16 @@ def _leave_unhandled(plan: Plan, step, reason: str) -> Plan:
     return plan.update_step_status(step.id, StepStatus.FAILED, result=reason)
 
 
+def _open_steps(plan: Plan, skip_id: str) -> set[tuple[str, str]]:
+    """(id, description) of the steps still to run, apart from the one being updated.
+
+    A revision replaces a step only if it brings work that was not already queued. The
+    planner takes ids from the LLM's JSON, which often reuses the ids of the pending steps it
+    rewrites, so a new id is not the test; a new (id, description) pair is.
+    """
+    return {(s.id, s.description) for s in plan.steps if not s.is_done() and s.id != skip_id}
+
+
 @register_state(StateId.UPDATING)
 class UpdatingState(FlowState):
     """Handles the updating of the execution plan after a step completes."""
@@ -79,7 +89,7 @@ class UpdatingState(FlowState):
                 return
 
         update_success = False
-        known_step_ids = {s.id for s in context._plan.steps}
+        open_before = _open_steps(context._plan, last_step.id)
         # --- Build failure context for planner ---
         failure_msg = ""
         if last_step.status == StepStatus.FAILED and last_step.result:
@@ -224,8 +234,14 @@ class UpdatingState(FlowState):
         # plan. Marking it COMPLETED regardless is what turned a failed update
         # into a completed step.
         if update_success:
-            if last_step and last_step.status in (StepStatus.FAILED, StepStatus.RUNNING):
-                if any(s.id not in known_step_ids for s in context._plan.steps):
+            # UNVERIFIED too: left alone, a step that stays first in line is re-run, fails the
+            # evidence gate again and brings the flow back here until the repetition cap.
+            if last_step and last_step.status in (
+                StepStatus.FAILED,
+                StepStatus.RUNNING,
+                StepStatus.UNVERIFIED,
+            ):
+                if _open_steps(context._plan, last_step.id) - open_before:
                     context._plan = context._plan.update_step_status(
                         last_step.id, StepStatus.COMPLETED, result=REPLACED_BY_PLAN_UPDATE
                     )

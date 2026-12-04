@@ -6,8 +6,8 @@ Three gaps in how a step's status travels:
   update triggered by an unverified step was aimed at an earlier, unrelated one.
 * A failed step was marked "Handled by plan update" even when the update added no step to take
   its place, so the run ended SUCCEEDED with the failure papered over.
-* The two copies of the StepEvent -> StepStatus map dropped `unverified`, so a resumed session
-  never saw a step as unverified.
+* The two copies of the StepEvent -> StepStatus map were separate and both lacked `unverified`.
+  No code emits that StepEvent yet; the shared table keeps the fold complete for when one does.
 """
 
 from __future__ import annotations
@@ -46,13 +46,18 @@ def _step(step_id: str, status: StepStatus, result: str | None = None) -> Step:
 class _Planner:
     """An update that keeps the plan and appends *add* (what Plan.merge does with a revision)."""
 
-    def __init__(self, add: list[Step] | None = None) -> None:
+    def __init__(self, add: list[Step] | None = None, rewrite: dict | None = None) -> None:
         self.add = add or []
+        self.rewrite = rewrite or {}  # step id -> new description, keeping the id
         self.aimed_at: Step | None = None
 
     async def update_plan(self, plan, last_step, failure_context=""):
         self.aimed_at = last_step
-        revised = plan.model_copy(update={"steps": plan.steps + self.add})
+        steps = [
+            s.model_copy(update={"description": self.rewrite[s.id]}) if s.id in self.rewrite else s
+            for s in plan.steps
+        ]
+        revised = plan.model_copy(update={"steps": steps + self.add})
         yield PlanEvent(status=PlanStatus.UPDATED, plan=plan.merge(revised).model_dump())
 
 
@@ -139,6 +144,41 @@ async def test_an_update_that_adds_a_step_covers_the_failed_one():
     assert plan.outcome() is PlanOutcome.INCOMPLETE  # s3 and s4 have not run yet
     assert _finish(plan, "s3", "s4").outcome() is PlanOutcome.SUCCEEDED
     assert _finish(plan.update_step_status("s4", FAILED), "s3").outcome() is PlanOutcome.FAILED
+
+
+@pytest.mark.asyncio
+async def test_a_revision_that_reuses_the_ids_of_the_steps_it_rewrites_still_covers_the_failure():
+    steps = [_step("s1", COMPLETED, "ok"), _step("s2", FAILED, "boom"), _step("s3", PENDING)]
+
+    plan = await _update(steps, _Planner(rewrite={"s3": "take a different approach"}))
+
+    assert plan.steps[1].status is COMPLETED and plan.steps[1].result == REPLACED_BY_PLAN_UPDATE
+    assert plan.steps[2].description == "take a different approach"
+    assert _finish(plan, "s3").outcome() is PlanOutcome.SUCCEEDED
+
+
+# ── an unverified step is settled by its update, not re-run in a loop ──────
+
+
+@pytest.mark.asyncio
+async def test_a_successful_update_that_replaces_nothing_fails_the_unverified_step():
+    steps = [_step("s1", COMPLETED, "ok"), _step("s2", UNVERIFIED, "no evidence")]
+
+    plan = await _update(steps, _Planner())
+
+    assert plan.steps[1].status is FAILED
+    assert plan.get_next_step() is None  # Executing has nothing to re-run
+    assert plan.outcome() is PlanOutcome.FAILED
+
+
+@pytest.mark.asyncio
+async def test_a_successful_update_that_replaces_it_settles_the_unverified_step():
+    steps = [_step("s1", COMPLETED, "ok"), _step("s2", UNVERIFIED, "no evidence")]
+
+    plan = await _update(steps, _Planner(add=[_step("s3", PENDING)]))
+
+    assert plan.steps[1].status is COMPLETED and plan.steps[1].result == REPLACED_BY_PLAN_UPDATE
+    assert [s.id for s in plan.steps if not s.is_done()] == ["s3"]
 
 
 # ── a resumed session sees an unverified step ──────────────────────────────
