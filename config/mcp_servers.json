@@ -38,6 +38,14 @@
     "auth": { "type": "bearer", "token": "${APIFY_API_KEY}" },
     "timeout_seconds": 60
   },
+  "firecrawl": {
+    "_comment": "firecrawl/firecrawl MCP server (npx, pinned; needs Node 22.18+): scrape, search, map, crawl and extract web pages as clean Markdown. Key: firecrawl.dev dashboard > API keys, set FIRECRAWL_API_KEY in .env (unset skips only this server); crawl, extract and agent calls spend credits. For a self-hosted Firecrawl add FIRECRAWL_API_URL to env. No trust key, so the server is untrusted: every tool asks before it runs and its page content is fenced as untrusted (scraped pages can carry prompt injection). Tools arrive as mcp__firecrawl__firecrawl_<tool>.",
+    "transport": "stdio",
+    "command": "npx",
+    "args": ["-y", "firecrawl-mcp@3.46.0"],
+    "env": { "FIRECRAWL_API_KEY": "${FIRECRAWL_API_KEY}" },
+    "timeout_seconds": 120
+  },
   "agent_desktop": {
     "_comment": "vercel-labs/agent-desktop (npm i -g agent-desktop, or cargo): see and operate desktop apps through the OS accessibility tree. No trust key, so the server is untrusted: every desktop_* tool asks before it runs, and its snapshots are fenced as untrusted content (they can carry private screen text). Tools arrive as mcp__agent_desktop__desktop_<command>.",
     "transport": "stdio",
