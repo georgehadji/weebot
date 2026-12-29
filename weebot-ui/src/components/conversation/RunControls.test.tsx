@@ -1,7 +1,7 @@
 /**
- * RunControls: Interrupt asks first (the backend turns a cancelled session into `failed`, and
- * Continue then starts a new task rather than resuming), guards double sends, and on failure
- * says what to do next without echoing the raw server text.
+ * RunControls: Interrupt asks first (Continue afterwards starts a new task rather than resuming),
+ * guards double sends, says "Stopping…" (not "Interrupted") once the cancel is accepted, and on
+ * failure says what to do next without echoing the raw server text.
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,16 +32,16 @@ describe("RunControls", () => {
     expect(h.cancel).not.toHaveBeenCalled();
   });
 
-  it("confirming cancels the session once, toasts, and shows Interrupted", async () => {
+  it("confirming cancels the session once, toasts, and shows Stopping…", async () => {
     render(<RunControls sessionId="s1" />);
     open();
     await screen.findByRole("dialog");
     confirm();
     confirm(); // a second click in the same tick must not cancel twice
-    await waitFor(() => expect(screen.getByText("Interrupted")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Stopping…")).toBeTruthy());
     expect(h.cancel).toHaveBeenCalledTimes(1);
     expect(h.cancel).toHaveBeenCalledWith("s1");
-    expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Session interrupted" }));
+    expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Interrupt sent" }));
   });
 
   it("a failed cancel keeps the dialog open with a next step, not the raw server message", async () => {
@@ -54,6 +54,6 @@ describe("RunControls", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Reload the session");
     expect(alert.textContent).not.toContain("stack trace");
-    expect(screen.queryByText("Interrupted")).toBeNull();
+    expect(screen.queryByText("Stopping…")).toBeNull();
   });
 });

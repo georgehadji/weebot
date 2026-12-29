@@ -39,7 +39,7 @@ import {
 } from "@/lib/session-reducer";
 import { useAnnounce } from "@/providers/AnnouncerProvider";
 import { Remote } from "@/types/remote";
-import { AgentEvent, DeliveryState, MessageEvent } from "@/types/events";
+import { AgentEvent, DeliveryState, MessageEvent, SessionAction } from "@/types/events";
 
 const EXAMPLE_PROMPTS = [
   "Summarise the files in my Downloads folder",
@@ -50,6 +50,8 @@ const EXAMPLE_PROMPTS = [
 interface ConversationPaneProps {
   sessionId: string | null;
   status: SessionLifecycleStatus;
+  /** What the server allows the session to do now; Interrupt and Continue show only when listed. */
+  allowedActions?: SessionAction[];
   initialEvents?: AgentEvent[];
   /** Why the run stopped; shown for a failed session so the next step is not a guess. */
   failureReason?: string;
@@ -60,6 +62,7 @@ interface ConversationPaneProps {
 export function ConversationPane({
   sessionId,
   status,
+  allowedActions = [],
   initialEvents,
   failureReason,
   model,
@@ -287,7 +290,7 @@ export function ConversationPane({
         )}
       </div>
 
-      {isRunning && sessionId && <RunControls sessionId={sessionId} />}
+      {sessionId && allowedActions.includes("cancel") && <RunControls sessionId={sessionId} />}
 
       {(status === "failed" || status === "cancelled") && (
         <div
@@ -302,9 +305,11 @@ export function ConversationPane({
               ? "You cancelled this run."
               : failureReason || "This run stopped before finishing."}
           </p>
-          <Button size="sm" variant="outline" loading={continuing} onClick={() => void runContinue()}>
-            Continue
-          </Button>
+          {allowedActions.includes("run") && (
+            <Button size="sm" variant="outline" loading={continuing} onClick={() => void runContinue()}>
+              Continue
+            </Button>
+          )}
         </div>
       )}
 
