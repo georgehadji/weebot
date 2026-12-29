@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator,
 
 from .plan import Plan
 from .event import AgentEvent
+from .pending_gate import PLAN_APPROVAL, pending_gate, with_gate, without_gate
 from weebot.domain.services.session_memory import SessionMemory
 
 logger = logging.getLogger(__name__)
@@ -398,7 +399,7 @@ class Session(BaseModel):
         # Also reconciles step statuses from StepEvents that occurred
         # after the last PlanEvent.
         from .event import PlanEvent, StepEvent
-        from .plan import Plan, StepStatus as PS
+        from .plan import STEP_EVENT_STATUS, Plan
 
         last_plan = None
         last_plan_idx = -1
@@ -415,13 +416,7 @@ class Session(BaseModel):
         # Apply step statuses from StepEvents after the last plan
         for event in self.events[last_plan_idx + 1 :]:
             if isinstance(event, StepEvent) and event.step_id:
-                status_map = {
-                    "started": PS.RUNNING,
-                    "running": PS.RUNNING,
-                    "completed": PS.COMPLETED,
-                    "failed": PS.FAILED,
-                }
-                new_status = status_map.get(event.status)
+                new_status = STEP_EVENT_STATUS.get(event.status)
                 if new_status is not None:
                     last_plan = last_plan.update_step_status(event.step_id, new_status)
 
@@ -465,7 +460,21 @@ class Session(BaseModel):
 
     def has_pending_approval(self) -> bool:
         """Return True if the session has a plan awaiting user approval."""
-        return bool(self.context.get("plan_pending_approval"))
+        return pending_gate(self.context.extra) == PLAN_APPROVAL
+
+    def with_pending_gate(self, kind: str, **extra: Any) -> Session:
+        """The session paused at gate *kind*; *extra* is any other state the reply needs."""
+        merged = {**with_gate(self.context.extra, kind), **extra}
+        return self.model_copy(
+            update={"context": self.context.model_copy(update={"extra": merged})}
+        )
+
+    def without_pending_gate(self) -> Session:
+        """The session with no gate pending: an answer was taken, or the run is over."""
+        cleared = without_gate(self.context.extra)
+        return self.model_copy(
+            update={"context": self.context.model_copy(update={"extra": cleared})}
+        )
 
     def add_meta_note(self, note: str) -> Session:
         """Append a meta-analysis note for future planning cycles."""

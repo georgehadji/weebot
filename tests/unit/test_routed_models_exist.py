@@ -36,13 +36,12 @@ def _routed() -> dict[str, set[str]]:
         },
         "model_refs.SUBAGENT_TIER_MODEL": set(model_refs.SUBAGENT_TIER_MODEL.values()),
         # The named constants (planner, reviewer, role defaults, budget, price
-        # keys). Image and video constants are out of scope, as above; an id
-        # without a slash is a provider-native name for a direct adapter.
+        # keys). An id without a slash is a provider-native name for a direct
+        # adapter.
         "model_refs.MODEL_* constants": {
             value
             for name, values in vars(model_refs).items()
             if name.startswith("MODEL_")
-            and not name.startswith(("MODEL_IMAGE_", "MODEL_VIDEO_"))
             and isinstance(values, (str, list))
             for value in ([values] if isinstance(values, str) else values)
             if isinstance(value, str) and "/" in value
@@ -61,3 +60,13 @@ def test_every_routed_model_is_in_the_catalog(source: str) -> None:
         f"catalog). Replace or remove them, or regenerate the catalog if they are "
         f"new: {missing}"
     )
+
+
+def test_the_first_fallback_comes_from_another_lab() -> None:
+    """One lab's outage must not take out a role's primary and its first fallback."""
+    same = {
+        role: chain[:2]
+        for role, chain in model_refs.ROLE_MODEL_CONFIG.items()
+        if chain[0].split("/")[0] == chain[1].split("/")[0]
+    }
+    assert same == {}

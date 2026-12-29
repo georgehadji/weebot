@@ -35,7 +35,7 @@ PREMORTEM_MIN_STEPS = 3
 class PremortmState(FlowState):
     """Runs a pre-mortem analysis and injects risk notes into the plan."""
 
-    status = AgentStatus.PLANNING  # Planning sub-phase — reuses existing status
+    status = AgentStatus.PREMORTEM
 
     async def execute(self, context: PlanActFlow, prompt: str) -> AsyncGenerator[AgentEvent, None]:
         from weebot.application.services.premortem_analyzer import PremortmAnalyzer

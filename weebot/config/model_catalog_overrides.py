@@ -67,14 +67,6 @@ PINNED_FIELDS: dict[str, dict] = {
         "tier": "STANDARD",
         "tool_use_score": 6,
     },
-    "meituan/longcat-2.0": {
-        "strengths": [
-            "CHAT", "CODE_GENERATION", "CODE_REVIEW", "REASONING", "AGENTIC", "DOCUMENTATION",
-            "ARCHITECTURE",
-        ],
-        "tier": "STANDARD",
-        "tool_use_score": 6,
-    },
     "meta/muse-spark-1.1": {
         "strengths": [
             "CHAT", "AGENTIC", "REASONING", "CODE_REVIEW", "DOCUMENTATION", "ARCHITECTURE",
@@ -101,11 +93,6 @@ PINNED_FIELDS: dict[str, dict] = {
         ],
         "tier": "STANDARD",
         "tool_use_score": 6,
-    },
-    "thinkingmachines/inkling-small": {
-        "strengths": ["CHAT", "REASONING", "DOCUMENTATION"],
-        "tier": "STANDARD",
-        "tool_use_score": 5,
     },
 }
 

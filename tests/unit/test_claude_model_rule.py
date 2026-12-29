@@ -1,10 +1,10 @@
-"""Claude models: only Opus 5.5, Sonnet 5.5 and Haiku 5.5; never Fable.
+"""Claude models: only Opus and Sonnet 5.5 or 5.6 and Haiku 5.5; never Fable.
 
-User rule, 2026-10-23. The routed role table already met it, but two paths
-could reach any Claude model: `MODEL_FACTORY_ANTHROPIC` named Sonnet 5, and
-the cascade's live-model rescue took the paid tool-capable model with the
-largest context from the live list -- which can be a Fable model at
-$10/$50 per million tokens.
+User rule, 2026-10-23; Opus and Sonnet 5.6 allowed by the user on 2026-12-29. The
+routed role table already met it, but two paths could reach any Claude model:
+`MODEL_FACTORY_ANTHROPIC` named Sonnet 5, and the cascade's live-model rescue took
+the paid tool-capable model with the largest context from the live list -- which can
+be a Fable model at $10/$50 per million tokens.
 """
 
 from __future__ import annotations
@@ -38,7 +38,11 @@ def _all_ref_ids() -> set[str]:
         ("anthropic/claude-opus-5.5", True),
         ("anthropic/claude-sonnet-5.5", True),
         ("anthropic/claude-haiku-5.5", True),
+        ("anthropic/claude-opus-5.6", True),
+        ("anthropic/claude-sonnet-5.6", True),
         ("claude-sonnet-5-5", True),  # the direct-API spelling
+        ("claude-sonnet-5-6", True),
+        ("anthropic/claude-haiku-5.6", False),  # not named by the user
         ("anthropic/claude-fable-5.1", False),
         ("anthropic/claude-sonnet-5", False),
         ("anthropic/claude-opus-4.8", False),

@@ -96,7 +96,7 @@ async def test_a_step_that_pauses_marks_waiting_before_its_event_goes_out(monkey
     assert bus.seen == [(event.type, SessionStatus.WAITING)]
     if isinstance(event, ToolApprovalEvent):
         # What routes the reply as an approval must already be in the row a client reads.
-        assert bus.extras[0].get("_user_gate_pending") == "tool_approval"
+        assert bus.extras[0]["pending_gate"] == {"kind": "tool_approval"}
         assert bus.extras[0].get("_tool_approval_pending")
 
 

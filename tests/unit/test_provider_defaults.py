@@ -12,7 +12,9 @@ from weebot.config.model_refs import MODEL_FACTORY_ANTHROPIC, MODEL_FACTORY_OPEN
 
 def test_anthropic_default_is_a_live_anthropic_model():
     assert "/" not in MODEL_FACTORY_ANTHROPIC  # sent as-is to Anthropic's API
-    assert f"anthropic/{MODEL_FACTORY_ANTHROPIC}" in MODELS
+    assert "." not in MODEL_FACTORY_ANTHROPIC  # OpenRouter writes 5.6, Anthropic 5-6
+    family, major, minor = MODEL_FACTORY_ANTHROPIC.rsplit("-", 2)
+    assert f"anthropic/{family}-{major}.{minor}" in MODELS
 
 
 def test_openai_default_is_a_live_openai_model():
