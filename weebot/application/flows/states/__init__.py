@@ -8,6 +8,7 @@ States never import each other (plan 3.6).
 """
 
 from weebot.application.flows.states import (  # noqa: F401
+    completed,
     critiquing,
     executing,
     plan_review,

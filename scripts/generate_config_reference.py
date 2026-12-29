@@ -68,6 +68,10 @@ CONFIG_SCHEMA: list[dict] = [
      "desc": "Groq API key, for `groq/...` entries in WEEBOT_FREE_ROLES"},
     {"var": "GEMINI_API_KEY", "type": "str", "default": "", "sensitive": True,
      "desc": "Google AI Studio API key, for `gemini/...` entries in WEEBOT_FREE_ROLES"},
+    {"var": "WEEBOT_CONTEXT_AWARE_MODEL_SELECTION", "type": "bool", "default": "true",
+     "desc": "A flow swaps its model for the coding task cascade's pick by context size, "
+             "whatever model or role override the run was given. false: the run keeps the "
+             "model it was given (needed to run a flow on Ollama or a free tier)"},
 
     # ── Authentication ────────────────────────────────────────────
     {"var": "WEEBOT_API_KEY", "type": "str", "default": "", "sensitive": True,
@@ -152,6 +156,8 @@ CONFIG_SCHEMA: list[dict] = [
      "desc": "Outbound tools ask through the approval channel even in observe mode"},
     {"var": "AGENT_REACH_PATH", "type": "str", "default": "",
      "desc": "Path to agent-reach.exe for the agent_reach tool (else PATH, else ~/.agent-reach-venv)"},
+    {"var": "YOINKS_DIR", "type": "str", "default": "",
+     "desc": "Yoinks folder (built, dist/cli.js) for youtube_download (else the Yoinks folder beside this project)"},
     {"var": "MOLI_PATH", "type": "str", "default": "",
      "desc": "Path to moli.exe for the moli_fetch tool (else PATH, else %LOCALAPPDATA%\\Moli\\bin)"},
     {"var": "CAMOFOX_PATH", "type": "str", "default": "",
@@ -279,6 +285,12 @@ CONFIG_SCHEMA: list[dict] = [
     # ── Optional features, off by default (D4) ────────────────────
     {"var": "WEEBOT_STEP_EVALUATOR", "type": "bool", "default": "false",
      "desc": "Score each step's progress on the verifier model; a stalled step is replanned"},
+    {"var": "WEEBOT_APPROVAL_GUARDIAN", "type": "bool", "default": "false",
+     "desc": "A cheap model reviews shell commands no approval rule covers before a person is asked"},
+    {"var": "WEEBOT_LSP_DIAGNOSTICS", "type": "bool", "default": "false",
+     "desc": "A file_editor write also reports the new language-server diagnostics it caused"},
+    {"var": "WEEBOT_LSP_TRUSTED_ROOTS", "type": "str", "default": "",
+     "desc": "Extra directories (path-separator list) where language servers may start"},
     {"var": "WEEBOT_SKILL_PROMOTION_GATE", "type": "bool", "default": "false",
      "desc": "Chain-of-verification veto before a learned skill is promoted to trusted"},
     {"var": "WEEBOT_STAGED_VALIDATION", "type": "bool", "default": "false",

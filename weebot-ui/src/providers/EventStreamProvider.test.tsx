@@ -258,6 +258,66 @@ describe("EventStreamProvider — reconnect epoch", () => {
     });
     expect(screen.getByTestId("epoch").textContent).toBe("1");
   });
+
+  it("presence keeps reconnecting after five failed attempts instead of going stale", async () => {
+    render(
+      <EventStreamProvider>
+        <Probe />
+      </EventStreamProvider>
+    );
+    for (let i = 0; i < 7; i += 1) {
+      await act(async () => {
+        sockets.last.serverClose();
+        await vi.advanceTimersByTimeAsync(16_000);
+      });
+    }
+    expect(sockets.sockets).toHaveLength(8);
+  });
+
+  it("unmounting during a presence reconnect wait opens no socket", async () => {
+    const app = render(
+      <EventStreamProvider>
+        <Probe />
+      </EventStreamProvider>
+    );
+    await act(async () => {
+      sockets.last.accept();
+      sockets.last.serverClose(); // schedules a reconnect in 1s
+    });
+    const opened = sockets.sockets.length;
+    app.unmount();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(sockets.sockets.length).toBe(opened);
+  });
+
+  it("a dropped session socket is not reported as live while it reconnects", async () => {
+    const { result } = renderHook(
+      () => useEventStreamContext(),
+      {
+        wrapper: ({ children }) => {
+          function Sub() {
+            useSessionEvents(SESSION);
+            return null;
+          }
+          return (
+            <EventStreamProvider>
+              <Sub />
+              {children}
+            </EventStreamProvider>
+          );
+        },
+      }
+    );
+    const session = () => sockets.sockets.find((ws) => ws.url.includes(SESSION))!;
+    await act(async () => {
+      session().accept();
+    });
+    expect(result.current.getSessionMode(SESSION)).toBe("websocket");
+    await act(async () => {
+      session().serverClose();
+    });
+    expect(result.current.getSessionMode(SESSION)).toBe("connecting");
+  });
 });
 
 describe("EventStreamProvider — connection settings", () => {
@@ -285,5 +345,113 @@ describe("EventStreamProvider — connection settings", () => {
       </EventStreamProvider>
     );
     expect(sockets.last.url).toBe("ws://10.0.0.5:9000/ws");
+  });
+});
+
+describe("EventStreamProvider — session reconnect notification (X6)", () => {
+  let sockets: FakeWebSocketControl;
+  let sse: ReturnType<typeof installFakeSse>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    sockets = installFakeWebSocket();
+    sse = installFakeSse();
+  });
+
+  afterEach(() => {
+    sse.restore();
+    sockets.restore();
+    vi.useRealTimers();
+  });
+
+  const session = () => sockets.sockets.filter((ws) => ws.url.includes(SESSION)).at(-1)!;
+
+  it("fires when the session socket reopens after a drop, not on the first open", async () => {
+    const onReconnect = vi.fn();
+    renderHook(() => useSessionEvents(SESSION, undefined, onReconnect), { wrapper });
+
+    await act(async () => {
+      session().accept();
+    });
+    expect(onReconnect).not.toHaveBeenCalled();
+
+    await act(async () => {
+      session().serverClose();
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(onReconnect).not.toHaveBeenCalled(); // reconnecting, not yet resumed
+
+    await act(async () => {
+      session().accept();
+    });
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("fires when the first connect failed and a later retry opened", async () => {
+    const onReconnect = vi.fn();
+    renderHook(() => useSessionEvents(SESSION, undefined, onReconnect), { wrapper });
+
+    await act(async () => {
+      session().serverClose(); // never opened
+      await vi.advanceTimersByTimeAsync(1_000);
+      session().accept();
+    });
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("fires when the SSE fallback takes over", async () => {
+    const onReconnect = vi.fn();
+    renderHook(() => useSessionEvents(SESSION, undefined, onReconnect), { wrapper });
+
+    await forceSseFallback(sockets);
+
+    expect(sse.streams).toHaveLength(1);
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not announce a reconnect when the SSE endpoint refuses the stream", async () => {
+    sse = installFakeSse({ status: 500 }); // restore() unstubs every global, so just re-stub fetch
+    const onReconnect = vi.fn();
+    renderHook(() => useSessionEvents(SESSION, undefined, onReconnect), { wrapper });
+
+    await forceSseFallback(sockets);
+
+    expect(sse.streams).toHaveLength(1);
+    expect(onReconnect).not.toHaveBeenCalled(); // no live stream, nothing to catch up to
+  });
+
+  it("an unsubscribed callback is not called on a later reconnect, a remaining one is", async () => {
+    const stays = vi.fn();
+    const leaves = vi.fn();
+    function Both({ showSecond }: { showSecond: boolean }) {
+      useSessionEvents(SESSION, undefined, stays);
+      return showSecond ? <Second /> : null;
+    }
+    function Second() {
+      useSessionEvents(SESSION, undefined, leaves);
+      return null;
+    }
+    const app = render(
+      <EventStreamProvider>
+        <Both showSecond />
+      </EventStreamProvider>
+    );
+    await act(async () => {
+      session().accept();
+    });
+    app.rerender(
+      <EventStreamProvider>
+        <Both showSecond={false} />
+      </EventStreamProvider>
+    );
+
+    await act(async () => {
+      session().serverClose();
+      await vi.advanceTimersByTimeAsync(1_000);
+      session().accept();
+    });
+
+    expect(stays).toHaveBeenCalledTimes(1);
+    expect(leaves).not.toHaveBeenCalled();
   });
 });

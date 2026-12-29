@@ -24,9 +24,11 @@ from email.mime.text import MIMEText
 from weebot.application.ports.llm_port import LLMPort
 from weebot.application.ports.state_repo_port import StateRepositoryPort
 from weebot.interfaces.gateways.base import (
+    ChannelCapabilities,
     GatewayAdapter,
     GatewayMessage,
     GatewayResponse,
+    PollBackoff,
     flow_session_id,
 )
 
@@ -100,6 +102,32 @@ def _sender_authenticated(parsed, sender: str, trusted_ids: frozenset[str]) -> b
 class EmailAdapter(GatewayAdapter):
     """Adapter for email messaging via IMAP/SMTP."""
 
+    name = "email"
+    # A mail has no practical length limit (only the 2000 characters read from an inbound body).
+    capabilities = ChannelCapabilities(threads=True)
+
+    @classmethod
+    def configured(cls, settings) -> bool:
+        return bool(
+            getattr(settings, "email_imap_user", None)
+            and getattr(settings, "email_imap_password", None)
+        )
+
+    @classmethod
+    def build(cls, settings, container) -> EmailAdapter | None:
+        return cls(
+            state_repo=container.get(StateRepositoryPort),
+            llm=container.get(LLMPort),
+            imap_server=settings.email_imap_server,
+            imap_user=settings.email_imap_user,
+            imap_password=settings.email_imap_password,
+            smtp_server=settings.email_smtp_server,
+            smtp_port=settings.email_smtp_port,
+            from_address=settings.email_from_address,
+            poll_interval_seconds=settings.email_poll_interval_seconds,
+            trusted_authserv_ids=settings.email_trusted_authserv_ids,
+        )
+
     def __init__(
         self,
         state_repo: StateRepositoryPort,
@@ -130,35 +158,37 @@ class EmailAdapter(GatewayAdapter):
 
     async def start(self) -> None:
         self._running = True
-        self._poll_task = asyncio.create_task(self._poll_loop())
-        logger.info("EmailAdapter started (account: %s)", self._imap_user)
+        if self._start_polling(self._poll_loop):
+            logger.info("EmailAdapter started (account: %s)", self._imap_user)
 
     async def stop(self) -> None:
         self._running = False
-        self._poll_task.cancel()
-        try:
-            await self._poll_task
-        except asyncio.CancelledError:
-            pass
+        await self._stop_polling()
         logger.info("EmailAdapter stopped")
 
     async def _poll_loop(self) -> None:
+        backoff = PollBackoff()
         while self._running:
             try:
                 messages = await self.receive_messages()
-                for msg in messages:
-                    try:
-                        text = await self._process_message(msg)
-                        if text:
-                            await self.send_response(
-                                GatewayResponse(
-                                    text=text, platform="email", external_id=msg.external_id
-                                )
-                            )
-                    except Exception as exc:
-                        logger.warning("Error processing email message: %s", exc)
             except Exception as exc:
+                # Back off on a failing mailbox (as Telegram and Signal do), never below the
+                # normal interval: a fixed interval kept hammering a server that was down.
                 logger.error("Email poll error: %s", exc)
+                await asyncio.sleep(max(self._poll_interval_seconds, backoff.next_delay()))
+                continue
+            backoff.reset()
+            for msg in messages:
+                try:
+                    text = await self._process_message(msg)
+                    if text:
+                        await self.send_response(
+                            GatewayResponse(
+                                text=text, platform="email", external_id=msg.external_id
+                            )
+                        )
+                except Exception as exc:
+                    logger.warning("Error processing email message: %s", exc)
             await asyncio.sleep(self._poll_interval_seconds)
 
     async def _process_message(self, message: GatewayMessage) -> str:

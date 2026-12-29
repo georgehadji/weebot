@@ -1,6 +1,7 @@
 {
   "_comment": "External MCP servers for Weebot. Loaded when WEEBOT_ENABLE_X_MCP=1 and MCP_SERVERS_CONFIG_PATH points here. Dollar-brace variable references come from .env; an unset one skips only the server that uses it (a warning is logged), and that includes any written inside these comments. Tools arrive as mcp__<server>__<tool>: their output is untrusted, and publish/send/delete/generate tools always ask (WEEBOT_OUTBOUND_TOOL_PATTERNS).",
   "postiz": {
+    "trust": "trusted",
     "_comment": "Self-hosted Postiz (~/postiz/compose, docker compose). API key: Postiz UI > Settings > Public API.",
     "transport": "streamable-http",
     "url": "http://localhost:4007/api/mcp",
@@ -8,6 +9,7 @@
     "timeout_seconds": 30
   },
   "jira": {
+    "trust": "trusted",
     "_comment": "Jira Cloud via the community mcp-atlassian server (uvx). Token: id.atlassian.com > Security > API tokens.",
     "transport": "stdio",
     "command": "uvx",
@@ -20,6 +22,7 @@
     "timeout_seconds": 60
   },
   "hubspot": {
+    "trust": "trusted",
     "_comment": "HubSpot CRM via HubSpot's own MCP server (npx). Token: HubSpot Settings > Integrations > Private Apps.",
     "transport": "stdio",
     "command": "npx",
@@ -28,10 +31,34 @@
     "timeout_seconds": 60
   },
   "apify": {
+    "trust": "trusted",
     "_comment": "Apify's hosted MCP server: search the Apify Store and run any Actor (billed to the Apify account). Token: console.apify.com > Settings > API & Integrations. The same key turns on the built-in apify_* preset tools.",
     "transport": "streamable-http",
     "url": "https://mcp.apify.com",
     "auth": { "type": "bearer", "token": "${APIFY_API_KEY}" },
     "timeout_seconds": 60
+  },
+  "firecrawl": {
+    "_comment": "firecrawl/firecrawl MCP server (npx, pinned; needs Node 22.18+): scrape, search, map, crawl and extract web pages as clean Markdown. Key: firecrawl.dev dashboard > API keys, set FIRECRAWL_API_KEY in .env (unset skips only this server); crawl, extract and agent calls spend credits. For a self-hosted Firecrawl add FIRECRAWL_API_URL to env. No trust key, so the server is untrusted: every tool asks before it runs and its page content is fenced as untrusted (scraped pages can carry prompt injection). Tools arrive as mcp__firecrawl__firecrawl_<tool>.",
+    "transport": "stdio",
+    "command": "npx",
+    "args": ["-y", "firecrawl-mcp@3.46.0"],
+    "env": { "FIRECRAWL_API_KEY": "${FIRECRAWL_API_KEY}" },
+    "timeout_seconds": 120
+  },
+  "agent_desktop": {
+    "_comment": "vercel-labs/agent-desktop (npm i -g agent-desktop, or cargo): see and operate desktop apps through the OS accessibility tree. No trust key, so the server is untrusted: every desktop_* tool asks before it runs, and its snapshots are fenced as untrusted content (they can carry private screen text). Tools arrive as mcp__agent_desktop__desktop_<command>.",
+    "transport": "stdio",
+    "command": "agent-desktop",
+    "args": ["mcp"],
+    "timeout_seconds": 60
+  },
+  "awwwards": {
+    "_comment": "INSANE0777/Awwwards-mcp (MIT, no API key): search award-winning sites, extract motion and stack, design briefs, build checks. Pinned; `core` profile = 13 tools. Browser tools (capture_live_site, verify_build) need Playwright and Chromium installed. No trust key, so the server is untrusted: every tool asks before it runs and its output is fenced as untrusted content. Personal, non-commercial inspiration use per its README. Tools arrive as mcp__awwwards__<tool>.",
+    "transport": "stdio",
+    "command": "npx",
+    "args": ["-y", "awwwards-mcp@1.19.0"],
+    "env": { "AWWWARDS_MCP_PROFILE": "core" },
+    "timeout_seconds": 120
   }
 }

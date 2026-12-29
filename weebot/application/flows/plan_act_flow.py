@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import time
 from typing import Any, TYPE_CHECKING
 from collections.abc import AsyncGenerator
 
@@ -335,14 +336,47 @@ class PlanActFlow(BaseFlow):
         """Run the flow with this session's ids bound to every log record (OBS-1)."""
         from weebot.core.log_context import log_context
 
+        # A cancel filed since this run was scheduled is for this run. The runner saved RUNNING
+        # then, possibly well before the flow got a slot, so that time is the start; a flow
+        # run directly has no earlier save and starts now.
+        run_started = time.time()
+        if self._session.status == SessionStatus.RUNNING:
+            run_started = min(run_started, self._session.updated_at.timestamp())
         with log_context(session_id=self._session.id):
             if self._cost_meter is not None:
                 # A resumed session starts from what it already spent.
                 await self._cost_meter.seed(self._session.id)
-            async for event in self._run_states(prompt):
+            async for event in self._run_states(prompt, run_started):
                 yield event
+            await self._report_undelivered_steering()
 
-    async def _run_states(self, prompt: str) -> AsyncGenerator[AgentEvent, None]:
+    async def _report_undelivered_steering(self) -> None:
+        """Say so when a message sent mid-run arrived after the last step boundary.
+
+        Steering is read between steps. A message that lands after the final read would
+        otherwise sit in the queue and be applied to the NEXT run as though it were said
+        then (audit X4). Each one is reported with its text, so the user can send it again.
+        """
+        if self._steering is None:
+            return
+        # An ErrorEvent, not an assistant message: the publisher would truth-bind a message
+        # (rewriting this text) and store any long one as a discovered fact.
+        while (text := await self._steering.poll(self._session.id)) is not None:
+            await self._emit(
+                ErrorEvent(
+                    error=(
+                        "Your message arrived after the run stopped reading input and was "
+                        f"not delivered: {text!r}. Send it again if it still applies."
+                    ),
+                    error_code="STEERING_NOT_DELIVERED",
+                )
+            )
+
+    async def _run_states(
+        self, prompt: str, run_started: float | None = None
+    ) -> AsyncGenerator[AgentEvent, None]:
+        if run_started is None:
+            run_started = time.time()  # a cancel filed before this is for an earlier run
         effective_prompt = await begin_run(self, prompt)
 
         max_iterations = self._max_iterations
@@ -373,13 +407,18 @@ class PlanActFlow(BaseFlow):
         # *task*, not the turn input, and they now say so: see `task_text` in
         # states/base.py.
         prompt_consumed = False
+        exhausted = False  # the loop ran out of iterations rather than ending on a status
 
         while iteration_count <= max_iterations:
             iteration_count += 1
-            if cancel_requests.take(self._session.id):  # `flow cancel` from any process
-                self._session = self._session.set_status(SessionStatus.FAILED)
-                await self._emit(ErrorEvent(error="Cancelled on request (flow cancel)."))
-                yield ErrorEvent(error="Cancelled on request (flow cancel).")
+            if cancel_requests.take(self._session.id, run_started):  # `flow cancel`, any process
+                self._session = self._session.set_status(SessionStatus.CANCELLED)
+                await self._emit(
+                    ErrorEvent(error="Cancelled on request (flow cancel).", error_code="CANCELLED")
+                )
+                yield ErrorEvent(
+                    error="Cancelled on request (flow cancel).", error_code="CANCELLED"
+                )
                 break  # through the normal exit: hooks run, the run span ends
 
             current_state_type = type(self._state)
@@ -463,6 +502,9 @@ class PlanActFlow(BaseFlow):
                     ),
                     error_code="PLAN_STUCK",
                 )
+                # FAILED, not left RUNNING: the runner reported that as WAITING, a question
+                # nobody asked. FAILED shows the error and lets the next message resume.
+                self._session = self._session.set_status(SessionStatus.FAILED)
                 self._end_run_span()
                 return  # terminate the flow gracefully
             finally:
@@ -471,13 +513,18 @@ class PlanActFlow(BaseFlow):
             # If we reached COMPLETED state logic or it paused for HITL, we break
             # FAILED too: CompletedState ends a run with failed steps that way.
             if self._session.status in (
-                SessionStatus.COMPLETED, SessionStatus.WAITING, SessionStatus.FAILED
+                SessionStatus.COMPLETED,
+                SessionStatus.WAITING,
+                SessionStatus.FAILED,
+                SessionStatus.CANCELLED,
             ):
                 break
 
             # If we are IDLE after state execution, we might be finished
             if self.status == AgentStatus.IDLE:
                 break
+        else:
+            exhausted = True
 
         if self._hooks is not None:
             import time as _post_timer
@@ -498,8 +545,12 @@ class PlanActFlow(BaseFlow):
         # Enhancement 4: record decomposition quality proxy signals
         await self._record_decomposition_signals()
 
-        if iteration_count > max_iterations:
-            yield ErrorEvent(error=f"Max iterations ({max_iterations}) reached.")
+        if exhausted:
+            # Same as a stuck plan: a run cut off mid-loop failed, it is not waiting for input.
+            self._session = self._session.set_status(SessionStatus.FAILED)
+            yield ErrorEvent(
+                error=f"Max iterations ({max_iterations}) reached.", error_code="MAX_ITERATIONS"
+            )
         self._end_run_span()
 
     def _has_unresolved_wait_event(self) -> bool:

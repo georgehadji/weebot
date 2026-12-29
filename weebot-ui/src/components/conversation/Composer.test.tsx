@@ -151,6 +151,23 @@ describe("the failed path, through the real Retry button", () => {
     expect(log().match(/hello/g)).toHaveLength(1);
   });
 
+  it("a Retry clicked the moment the button appears is not dropped", async () => {
+    h.input.mockRejectedValueOnce(new Error("offline"));
+    mount();
+    // The observer runs right after the commit that shows the button, before passive effects.
+    const observer = new MutationObserver(() => {
+      const button = screen.queryByRole("button", { name: /retry/i });
+      if (!button) return;
+      observer.disconnect();
+      button.click();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    type("hello");
+    enter();
+    await waitFor(() => expect(h.input).toHaveBeenCalledTimes(2));
+    expect(sentId(1)).toBe(sentId(0));
+  });
+
   it("idle x sent: a message that went through shows no delivery chrome", async () => {
     mount();
     type("fine");

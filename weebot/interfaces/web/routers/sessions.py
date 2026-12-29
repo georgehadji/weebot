@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from weebot.application.ports.event_store_port import EventStorePort
 from weebot.application.ports.state_repo_port import StateRepositoryPort
-from weebot.domain.models.session import Session, SessionStatus
+from weebot.domain.models.session import Session, SessionAction, SessionStatus
 from weebot.domain.services.session_title import derive_session_title
 from weebot.interfaces.web.auth import (
     current_principal,
@@ -18,8 +18,10 @@ from weebot.interfaces.web.auth import (
 )
 from weebot.interfaces.web.dependencies import build_deletion_orchestrator
 from weebot.interfaces.web.schemas import (
+    BranchSessionRequest,
     CreateSessionRequest,
     ResumeSessionRequest,
+    RewindSessionRequest,
     SessionInputRequest,
     SessionResponse,
     SessionListResponse,
@@ -70,6 +72,7 @@ def _session_to_response(
         updated_at=session.updated_at,
         event_count=event_count,
         models=models or [],
+        allowed_actions=session.status.allowed_actions,
     )
 
 
@@ -262,6 +265,19 @@ async def _publish_deleted(http_request: Request, session_id: str, owner: str) -
         logger.warning("Could not publish the deletion of session %s", session_id, exc_info=True)
 
 
+async def _mark_cancelled(state_repo: StateRepositoryPort, session_id: str) -> None:
+    """The no-TaskRunner fallback: CANCELLED by a status-only write, if the stored status allows.
+
+    The session loaded at the start of the request can be stale by now (a run may have
+    COMPLETED); saving that whole snapshot would overwrite the newer row. A single conditional
+    write checks the stored status itself, so nothing is read first. With a TaskRunner,
+    ``cancel_session`` does this under the session lock instead.
+    """
+    await state_repo.update_session_status(
+        session_id, SessionStatus.CANCELLED, expected=SessionStatus.allowing(SessionAction.CANCEL)
+    )
+
+
 @router.post("/{session_id}/cancel")
 async def cancel_session(
     session_id: str,
@@ -277,6 +293,11 @@ async def cancel_session(
 
     await verify_session_ownership(http_request, session.user_id)
 
+    # A finished session has nothing to stop. Cancelling it used to overwrite COMPLETED with
+    # FAILED; now it is a no-op that returns the session as it is (idempotent for retries).
+    if not session.status.allows(SessionAction.CANCEL):
+        return await _respond(http_request, session)
+
     # Cancel via TaskRunner if available, otherwise just mark status.
     # The TaskRunner owns the running asyncio.Task — we must stop it
     # or it will overwrite the FAILED status when it finishes.
@@ -285,22 +306,22 @@ async def cancel_session(
         from weebot.application.ports.task_runner_port import TaskRunnerPort
 
         task_runner = container.get(TaskRunnerPort)
-        cancelled = await task_runner.cancel_session(session_id)
-        if not cancelled:
-            # TaskRunner didn't have an active task — mark manually
-            session = session.set_status(SessionStatus.FAILED)
-            await state_repo.save_session(session)
-    except (KeyError, Exception):
+        # Stops the live task, or marks an idle session CANCELLED, under the session lock.
+        await task_runner.cancel_session(session_id)
+    except Exception:
         # TaskRunner not registered in container — fall back to status-only
-        session = session.set_status(SessionStatus.FAILED)
-        await state_repo.save_session(session)
-    else:
-        # Reload session to get TaskRunner's updated status
-        session = await state_repo.load_session(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+        logger.warning("Cancel of session %s fell back to a status-only update", session_id,
+                       exc_info=True)
+        await _mark_cancelled(state_repo, session_id)
+    session = await state_repo.load_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
-    logger.info("Cancelled session %s", session_id)
+    if session.status == SessionStatus.CANCELLED:
+        logger.info("Cancelled session %s", session_id)
+    else:
+        logger.info("Cancel of session %s changed nothing: it is %s", session_id,
+                    session.status.value)
     return await _respond(http_request, session)
 
 
@@ -320,7 +341,7 @@ async def resume_session(
 
     await verify_session_ownership(http_request, session.user_id)
 
-    if session.status != SessionStatus.WAITING:
+    if not session.status.allows(SessionAction.RESUME):
         raise HTTPException(
             status_code=400,
             detail=f"Session {session_id} is not waiting for input (status: {session.status.value})",
@@ -352,7 +373,7 @@ async def run_session(
 
     await verify_session_ownership(http_request, session.user_id)
 
-    if session.status not in (SessionStatus.PENDING, SessionStatus.FAILED):
+    if not session.status.allows(SessionAction.RUN):
         raise HTTPException(
             status_code=409, detail=f"Session {session_id} is already {session.status.value}"
         )
@@ -400,6 +421,100 @@ async def run_session(
     return await _respond(http_request, session)
 
 
+def _rewinder(http_request: Request, state_repo: StateRepositoryPort):
+    """The rewind use case over whichever event store and checkpoint port are wired."""
+    from weebot.application.ports.workspace_checkpoint_port import WorkspaceCheckpointPort
+    from weebot.application.use_cases.rewind_session import RewindSession
+
+    container = http_request.app.state.container
+
+    def _optional(key):
+        try:
+            return container.get(key)
+        except Exception:
+            logger.debug("%s is not wired; rewind runs without it", key, exc_info=True)
+            return None
+
+    return RewindSession(state_repo, _optional(EventStorePort), _optional(WorkspaceCheckpointPort))
+
+
+async def _owned_session(
+    http_request: Request, state_repo: StateRepositoryPort, session_id: str
+) -> Session:
+    session = await state_repo.load_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+    await verify_session_ownership(http_request, session.user_id)
+    return session
+
+
+@router.post("/{session_id}/rewind", response_model=SessionResponse)
+async def rewind_session(
+    session_id: str,
+    http_request: Request,
+    body: RewindSessionRequest,
+    state_repo: StateRepositoryPort = Depends(get_state_repo),
+    _mutation: None = Depends(require_mutation_identity),
+) -> SessionResponse:
+    """Drop the last turns of the conversation and restore the files they changed."""
+    from weebot.application.use_cases.rewind_session import SessionBusy
+
+    await _owned_session(http_request, state_repo, session_id)
+    try:
+        result = await _rewinder(http_request, state_repo).rewind(
+            session_id, body.turns, body.files
+        )
+    except SessionBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return await _respond(http_request, result.session)
+
+
+@router.post("/{session_id}/retry", response_model=SessionResponse)
+async def retry_session(
+    session_id: str,
+    http_request: Request,
+    state_repo: StateRepositoryPort = Depends(get_state_repo),
+    _mutation: None = Depends(require_mutation_identity),
+) -> SessionResponse:
+    """Rewind the last turn, then send the same user message again."""
+    from weebot.application.use_cases.rewind_session import SessionBusy
+
+    await _owned_session(http_request, state_repo, session_id)
+    try:
+        result = await _rewinder(http_request, state_repo).rewind(session_id, 1, True)
+    except SessionBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    dispatched = await _dispatch_input(
+        http_request, result.session, result.dropped_text, state_repo
+    )
+    return await _respond(http_request, dispatched.session)
+
+
+@router.post("/{session_id}/branch", response_model=SessionResponse)
+async def branch_session(
+    session_id: str,
+    http_request: Request,
+    body: BranchSessionRequest,
+    state_repo: StateRepositoryPort = Depends(get_state_repo),
+    _mutation: None = Depends(require_mutation_identity),
+) -> SessionResponse:
+    """Copy the conversation up to an event into a new session. The files are not copied."""
+    from weebot.application.use_cases.rewind_session import SessionBusy
+
+    await _owned_session(http_request, state_repo, session_id)
+    try:
+        child = await _rewinder(http_request, state_repo).branch(session_id, body.at_event_id)
+    except SessionBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return await _respond(http_request, child)
+
+
 @router.post("/{session_id}/steer")
 async def steer_session(
     session_id: str,
@@ -422,7 +537,7 @@ async def steer_session(
 
     await verify_session_ownership(http_request, session.user_id)
 
-    if session.status != SessionStatus.RUNNING:
+    if not session.status.allows(SessionAction.STEER):
         raise HTTPException(
             status_code=409,
             detail=f"Session {session_id} is not running (status: {session.status.value}); "

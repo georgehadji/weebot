@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from weebot.domain.models.pending_gate import pending_gate
 from weebot.application.cqrs.base import CommandResult
 from weebot.application.flows.plan_act_flow import PlanActFlow
 from weebot.application.flows.states._execution_gates import _constraint_gate, _inbound_mail_gate
@@ -107,7 +108,7 @@ async def test_inbound_mail_gate_does_not_pause_in_auto():
 
     assert event is None, "no WaitForUserEvent in AUTO"
     assert not flow._session.get_fact("atomic_mail_inbound_pending"), "the gate clears the flag"
-    assert flow._session.context.get("_user_gate_pending") is None, "nothing is waiting"
+    assert pending_gate(flow._session.context.extra) is None, "nothing is waiting"
 
 
 @pytest.mark.asyncio
@@ -130,14 +131,15 @@ async def test_constraint_gate_does_not_pause_in_auto(monkeypatch):
 
     assert event is None, "the step proceeds without asking"
     assert flow._session.get_fact(f"constraint_gate_ack:{step.id}"), "the violation is acknowledged"
-    assert flow._session.context.get("_user_gate_pending") is None
+    assert pending_gate(flow._session.context.extra) is None
 
 
 async def _noop_async(*_args, **_kwargs) -> None:
     return None
 
 
-def test_quality_gate_allows_a_failure_through_in_auto(monkeypatch):
+@pytest.mark.asyncio
+async def test_quality_gate_allows_a_failure_through_in_auto(monkeypatch):
     from weebot.application.services.step_result_validator import ValidationResult
 
     monkeypatch.setattr(
@@ -147,9 +149,9 @@ def test_quality_gate_allows_a_failure_through_in_auto(monkeypatch):
     flow = _flow()
     step = _step(flow)
 
-    forced_retry = quality_gate(flow, step, StepRun(result_text="x"))
+    forced_retry = await quality_gate(flow, step, StepRun(result_text="x"))
 
-    assert forced_retry is False, "AUTO does not retry on a quality failure"
+    assert forced_retry is None, "AUTO does not retry on a quality failure"
     assert _step(flow).retry_count == 0
     assert _step(flow).status == StepStatus.PENDING, "the step was not replaced for a retry"
 
@@ -165,7 +167,7 @@ async def test_a_hitl_step_is_completed_not_paused_in_auto():
 
     assert _step(flow).status == StepStatus.COMPLETED, "the plan moves on"
     assert flow._session.status != SessionStatus.WAITING, "AUTO never leaves the session waiting"
-    assert flow._session.context.get("_user_gate_pending") is None
+    assert pending_gate(flow._session.context.extra) is None
 
 
 @pytest.mark.asyncio
@@ -180,6 +182,24 @@ async def test_a_tool_approval_does_not_pause_in_auto():
     assert _step(flow).status == StepStatus.COMPLETED
     assert flow._session.status != SessionStatus.WAITING
     assert flow._session.context.get("_tool_approval_pending") is None
+
+
+@pytest.mark.asyncio
+async def test_an_approval_floor_still_pauses_in_auto():
+    """A human_only approval (H18) cannot be answered by AUTO, so the run waits for a human."""
+    mediator = ScriptedMediator(
+        events=[
+            ToolApprovalEvent(tool_name="bash", reason="floor", human_only=True).model_dump(),
+            WaitForUserEvent(question="Approve bash?").model_dump(),
+        ]
+    )
+    flow = _flow(mediator=mediator)
+
+    await _run(flow)
+
+    assert _step(flow).status != StepStatus.COMPLETED, "the step is not completed unasked"
+    assert flow._session.status == SessionStatus.WAITING
+    assert flow._session.context.get("_tool_approval_pending") is not None
 
 
 @pytest.mark.asyncio

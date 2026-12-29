@@ -511,7 +511,7 @@
  },
  {
   "function": {
-   "description": "Generate short video clips from text descriptions using AI video models. Supported models (via OpenRouter): Kling Video, Google Veo, ByteDance Seedance, MiniMax Hailuo, Alibaba Wan, xAI Grok Imagine Video, OpenAI Sora. Parameters: prompt (required), output_path (required), model (optional override), use_case (auto-select cascade: short/cinematic/product/brand/general). Saves output as MP4 file and returns the file path.",
+   "description": "Generate short video clips from text descriptions using AI video models. Parameters: prompt (required), output_path (required), model (optional override), use_case (auto-select cascade: short/cinematic/product/brand/general). Saves output as MP4 file and returns the file path.",
    "name": "video_gen",
    "parameters": {
     "properties": {
@@ -528,7 +528,7 @@
       "type": "string"
      },
      "use_case": {
-      "description": "Use case for auto model selection. Cascade: short\u2192seedance-fast, cinematic\u2192sora/veo, product\u2192wan/veo, brand\u2192grok/veo, general\u2192grok/wan/veo",
+      "description": "Use case for auto model selection: it picks the model cascade.",
       "enum": [
        "short",
        "cinematic",

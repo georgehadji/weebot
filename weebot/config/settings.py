@@ -100,6 +100,12 @@ class WeebotSettings(BaseSettings):
     # Comma separated `role=provider/model`, e.g. "executor=groq/openai/gpt-oss-120b".
     free_roles: str = Field(default="", alias="WEEBOT_FREE_ROLES")
 
+    # On: a flow swaps its model for the "coding" task cascade's pick by context size, whatever
+    # model or role override the run was given. Off: the run keeps the model it was given.
+    context_aware_model_selection: bool = Field(
+        default=True, alias="WEEBOT_CONTEXT_AWARE_MODEL_SELECTION"
+    )
+
     # Reasoner API Settings
     reasoner_api_url: str = "http://localhost:8003"  # env: REASONER_API_URL
     reasoner_api_key: str | None = None  # env: REASONER_API_KEY
@@ -121,6 +127,28 @@ class WeebotSettings(BaseSettings):
         validation_alias=AliasChoices("WEEBOT_WEB_REQUIRE_AUTH", "WEB_REQUIRE_AUTH"),
         default=True,
         description="When True and no weebot_api_key is set, refuse non-loopback requests.",
+    )
+    openai_api_enabled: bool = Field(
+        validation_alias=AliasChoices("WEEBOT_OPENAI_API_ENABLED", "openai_api_enabled"),
+        default=False,
+        description="Mount the OpenAI-compatible API (/v1/models, /v1/chat/completions, /v1/runs).",
+    )
+    openai_api_show_steps: bool = Field(
+        validation_alias=AliasChoices("WEEBOT_OPENAI_API_SHOW_STEPS", "openai_api_show_steps"),
+        default=False,
+        description="Add a line per tool call to a streamed chat completion's content.",
+    )
+    sandbox_egress_proxy: bool = Field(
+        validation_alias=AliasChoices("WEEBOT_SANDBOX_EGRESS_PROXY", "sandbox_egress_proxy"),
+        default=False,
+        description=(
+            "Docker sandbox: run a network-cleared call on an internal network whose only "
+            "neighbour is a CONNECT allowlist proxy, limited to the hosts the call was cleared for."
+        ),
+    )
+    sandbox_egress_proxy_image: str | None = Field(
+        default=None,
+        description="Image for the egress proxy container (needs python). Default: the tool image.",
     )
     web_host: str = Field(
         default="127.0.0.1", description="Web API bind address (default loopback for security)."
@@ -350,6 +378,13 @@ class WeebotSettings(BaseSettings):
     mcp_servers_config_path: str | None = Field(
         default=None,
         description="Path to MCP servers config file (YAML/JSON). If None, no servers.",
+    )
+    credential_vault_path: str | None = Field(
+        default=None,
+        description=(
+            "Path to the credential vault file (JSON): handles bound to a site origin, with "
+            "secret references, never values. If None, the browser has no vault."
+        ),
     )
     mcp_token_dir: str = Field(
         default=".weebot/mcp-tokens",

@@ -18,7 +18,7 @@
  * message is in flight, and Enter does not send mid-IME-composition.
  */
 
-import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Loader2, Send } from "lucide-react";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { Button } from "@/components/ui/button";
@@ -38,7 +38,8 @@ export type SessionLifecycleStatus =
   | "running"
   | "waiting"
   | "completed"
-  | "failed";
+  | "failed"
+  | "cancelled";
 
 interface ComposerProps {
   sessionId: string | null;
@@ -52,7 +53,7 @@ interface ComposerProps {
   /** Receives the function that replaces the draft (used by the example prompts). */
   registerSetDraft?: (setDraft: (text: string) => void) => void;
   /** Receives the function used by approval and plan-review buttons. */
-  registerQuickReply?: (reply: (text: string) => void) => void;
+  registerQuickReply?: (reply: (text: string) => Promise<boolean>) => void;
   /** Receives the function that moves focus into the box (plan review's "Request changes"). */
   registerFocus?: (focus: () => void) => void;
   className?: string;
@@ -62,6 +63,7 @@ const MODE_LABEL: Record<SessionLifecycleStatus, string> = {
   none: "Start task",
   pending: "Start task",
   failed: "Retry task",
+  cancelled: "Start again",
   waiting: "Reply",
   running: "Steer",
   completed: "Chat",
@@ -71,6 +73,7 @@ const MODE_PLACEHOLDER: Record<SessionLifecycleStatus, string> = {
   none: "Message weebot… (e.g. “refactor the cascade module”)",
   pending: "Message weebot…",
   failed: "Message weebot…",
+  cancelled: "Message weebot…",
   waiting: "Type your response…",
   running: "Steer the agent while it works…",
   completed: "Ask a follow-up…",
@@ -105,7 +108,9 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const sending = state.phase === "sending";
 
-  useEffect(() => {
+  // Layout effects: the row's buttons appear in this same commit, and a passive effect runs after
+  // it, so a click in between reached the old callback, which still saw "sending" and dropped it.
+  useLayoutEffect(() => {
     registerRetry?.(retry);
   }, [registerRetry, retry]);
   useEffect(() => {
@@ -114,7 +119,7 @@ export function Composer({
       textareaRef.current?.focus();
     });
   }, [registerSetDraft, edit]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     registerQuickReply?.(submitText);
   }, [registerQuickReply, submitText]);
   useEffect(() => {

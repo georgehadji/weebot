@@ -1,7 +1,7 @@
 ---
 type: object
 name: Session
-code: Session, SessionStatus, SessionContext, Fact, FactSource
+code: Session, SessionStatus, SessionAction, SessionContext, Fact, FactSource
 cluster: domain
 universe: live
 status: stale
@@ -17,7 +17,9 @@ The persisted record of one conversation or task: status, title, the full `Agent
 Event-sourced: the plan is not a field, it is the last `PlanEvent` in `events` with later `StepEvent`s applied (`weebot/domain/models/session.py:276-311`). Immutable like `Plan`: every mutator returns a new session through `model_copy` (`session.py:245-378`). `SessionContext` replaced a free `dict`; it keeps dict access (`get`, `[]`, `in`) and an `extra` bucket so old code and old rows still work (`session.py:52-62, 119-194`). A fact carries provenance (`Fact`, `session.py:37-49`) so an audited value can be told from an executor claim.
 
 ## Shape
-- `SessionStatus` (`session.py:17-22`): `pending`, `running`, `waiting`, `completed`, `failed`.
+- `SessionStatus` (`session.py:26-39`): `pending`, `running`, `waiting`, `completed`, `failed`.
+- Lifecycle table `_ALLOWED` (`session.py:45-51`): the `SessionAction`s (`run`, `steer`, `resume`, `cancel`) each status allows; `status.allows(action)` guards the session/run endpoints and `status.allowed_actions` is listed in every `SessionResponse` and `/v1/runs` body. Add a status or action here, not as a new `if status ==` in a router.
+- Write-side table `_TRANSITIONS` (`session.py`): which status may FOLLOW which, as the writers behave (`COMPLETED -> RUNNING` for a new task or chat turn, `WAITING -> COMPLETED` for a resumed run, `FAILED -> WAITING` for a checkpoint restore). `Session.set_status` checks it: an illegal change logs in production and raises `IllegalTransition` in tests (`set_strict_transitions`; the conftest turns it on). Flip `_strict_transitions` to True once a production log shows none. Cancel writers use `update_session_status(..., expected=SessionStatus.allowing(SessionAction.CANCEL))`, one conditional write that skips a session that already finished.
 - `Session` fields (`session.py:204-214`): `id` (validated `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, `session.py:216-228`), `user_id`, `agent_id`, `status`, `title`, `events: list[AgentEvent]`, `context`, `created_at`, `updated_at`, private `_memory_index: SessionMemory`.
 - `_fix_broken_context` (`session.py:230-243`): a context saved as a repr string loads as empty.
 - Events: `add_event` copies the index forward and indexes the new event (`session.py:245-255`); `replace_events` rebuilds the index (`session.py:257-271`, used by compaction). `add_user_message` appends the user's turn, keeping the UI's message id unless the session already holds it (`session.py:321-331`); `set_title` carries the index forward (`session.py:316-319`).
@@ -43,7 +45,7 @@ Consequences (read from source, not run):
 - **Looks like but is not:** `GatewaySession` (`domain/models/gateway_session.py:101`), a chat-gateway mapping; legacy `Project` (`domain/legacy_models.py:125`); a flow (`PlanActFlow`).
 
 ## If you change this
-**Hits:** session persistence and every stored row (field names are JSON keys), resume (`get_last_plan`), the gate flags in facts (inbound mail, constraint ack, `plan_pending_approval` and the retry budget in `extra`), compaction, web session responses. Tests: `tests/unit/test_session_replace_events.py`, `tests/unit/test_session_queries.py`, `tests/unit/interfaces/web/test_session_response.py`, `tests/unit/test_executing_inbound_mail_gate.py`, `tests/unit/test_constraint_gate_phase5.py`, `tests/unit/application/flows/test_user_gate_answer_is_honoured.py`, `tests/unit/application/flows/test_a_state_gets_the_value_it_asks_for.py`, `tests/unit/fixes/test_premortem_plan_persisted.py`, `tests/unit/fixes/test_f36_dppm_plan_persisted.py`, `tests/unit/test_plan_template_cache_is_gated.py`, `tests/unit/test_sre_bug_fixes.py`, `tests/e2e/test_gate_pause_survives_the_seam.py`, `tests/integration/test_postgresql_adapter.py`.
+**Hits:** session persistence and every stored row (field names are JSON keys), resume (`get_last_plan`), the gate flags in facts (inbound mail, constraint ack, the `pending_gate` marker (legacy `plan_pending_approval`, `_user_gate_pending`, `_product_gate_pending` still read) and the retry budget in `extra`), compaction, web session responses. Tests: `tests/unit/test_session_replace_events.py`, `tests/unit/test_session_queries.py`, `tests/unit/interfaces/web/test_session_response.py`, `tests/unit/test_executing_inbound_mail_gate.py`, `tests/unit/test_constraint_gate_phase5.py`, `tests/unit/application/flows/test_user_gate_answer_is_honoured.py`, `tests/unit/application/flows/test_a_state_gets_the_value_it_asks_for.py`, `tests/unit/fixes/test_premortem_plan_persisted.py`, `tests/unit/fixes/test_f36_dppm_plan_persisted.py`, `tests/unit/test_plan_template_cache_is_gated.py`, `tests/unit/test_sre_bug_fixes.py`, `tests/e2e/test_gate_pause_survives_the_seam.py`, `tests/integration/test_postgresql_adapter.py`.
 **Does not hit:** the event store audit journal (separate table, EventStore card); gateway sessions.
 
 ## Surfaces
