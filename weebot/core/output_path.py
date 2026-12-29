@@ -36,7 +36,9 @@ def output_path(relative: str) -> str:
     # If already absolute and under the project root, return as-is.
     # is_relative_to compares path segments; the previous str.startswith test
     # also accepted any sibling whose name merely extends the root's.
-    abs_path = Path(os.path.abspath(relative))
+    # Joined to the root first, so a relative path never depends on the process CWD
+    # (join keeps an absolute *relative* as it is).
+    abs_path = Path(os.path.abspath(os.path.join(_PROJECT_ROOT, relative)))
     if abs_path.is_relative_to(_PROJECT_ROOT):
         return str(abs_path)
 
