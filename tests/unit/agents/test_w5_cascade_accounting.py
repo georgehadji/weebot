@@ -26,6 +26,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from weebot.application.agents.executor._cascade import CascadeExecutor
+from weebot.config.model_refs import MODEL_CASCADE_TIER1
 from weebot.core.model_cascade_tracker import ModelCascadeTracker
 from weebot.domain.models.llm_response import LLMResponse
 
@@ -88,7 +89,7 @@ class TestCostIsActuallyEstimated:
 
         await _executor(resp, tracker)._cascade_try_chat(
             messages=[{"role": "user", "content": "hi"}],
-            model_id="x-ai/grok-build-0.1",  # priced in MODEL_CASCADE
+            model_id=MODEL_CASCADE_TIER1,  # routed, so the catalog must price it
         )
 
         summary = tracker.summary()

@@ -156,10 +156,13 @@ claude-haiku-3-5-sonnet:
 # scaled so the best model in the set scores 10: reasoning = Intelligence
 # Index / 5.8, tool_use = agentic automation % / 7.8, coding = Terminal-Bench
 # 4.0 % / 6.4, writing = (GDPval - 1400) / 46.6, long_context = LCR % / 8.9,
-# math = HLE % / 6.1, planning = mean(reasoning, tool_use). The deepseek row
-# uses the -1017 snapshot's scores. Live telemetry overwrites these.
+# math = HLE % / 6.1, planning = mean(reasoning, tool_use). Live telemetry
+# overwrites these. 2026-12-29: gpt-6.2-sol and deepseek -1214 keep the seeds of
+# the versions they replace (6.1-sol, -1017), and so do Claude Opus and Sonnet 5.6 (5.5). kimi-k3.2-flash, muse-ember-1.1 and
+# gpt-6.1-terra scale the deepseek row by the new model's AA score over -1214's, because AA changed its
+# index and the old and new scales do not compare.
 
-anthropic/claude-opus-5.5:
+anthropic/claude-opus-5.6:
   axes:
     coding: 9.4
     reasoning: 10.0
@@ -170,7 +173,7 @@ anthropic/claude-opus-5.5:
     long_context: 9.6
   source: seed
 
-anthropic/claude-sonnet-5.5:
+anthropic/claude-sonnet-5.6:
   axes:
     coding: 10.0
     reasoning: 9.7
@@ -181,7 +184,7 @@ anthropic/claude-sonnet-5.5:
     long_context: 9.3
   source: seed
 
-openai/gpt-6.1-sol:
+openai/gpt-6.2-sol:
   axes:
     coding: 8.8
     reasoning: 9.0
@@ -214,7 +217,7 @@ xiaomi/mimo-v2.6-pro:
     long_context: 9.7
   source: seed
 
-deepseek/deepseek-v4.1-flash-1017:
+deepseek/deepseek-v4.1-flash-1214:
   axes:
     coding: 5.3
     reasoning: 7.8
@@ -223,6 +226,36 @@ deepseek/deepseek-v4.1-flash-1017:
     writing: 7.4
     math: 7.0
     long_context: 9.3
+  source: seed
+
+moonshotai/kimi-k3.2-flash:
+  axes:
+    coding: 5.7
+    reasoning: 9.3
+    planning: 9.1
+    tool_use: 8.8
+    writing: 8.9
+    long_context: 7.6
+  source: seed
+
+meta/muse-ember-1.1:
+  axes:
+    coding: 5.2
+    reasoning: 7.8
+    planning: 7.5
+    tool_use: 7.1
+    writing: 6.8
+    long_context: 6.7
+  source: seed
+
+openai/gpt-6.1-terra:
+  axes:
+    coding: 3.1
+    reasoning: 7.2
+    planning: 6.9
+    tool_use: 6.6
+    writing: 2.3
+    long_context: 9.0
   source: seed
 
 z-ai/glm-5.3:
