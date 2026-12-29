@@ -561,7 +561,7 @@
  },
  {
   "function": {
-   "description": "Generate images for websites: hero banners, cards, icons, logos, testimonial avatars, custom SVGs, and AI-generated images via OpenRouter or direct APIs (xAI, Ideogram). Use kind='openrouter' with a prompt and model to call text-to-image models like Sourceful Riverflow (FREE), Flux.2 Pro (photorealistic), Recraft (vectors), Ideogram (text/logos, best typography), or Gemini Flash Image (diagrams/UI). For template SVGs, use kind='hero', 'card', 'icon', 'logo', or 'testimonial'. Parameters: kind, output_path (required), prompt, model, primary_color, secondary_color, accent_color, title, subtitle, icon (single emoji), initials, text, width, height.",
+   "description": "Generate images for websites: hero banners, cards, icons, logos, testimonial avatars, custom SVGs, and AI-generated images via OpenRouter or direct APIs (xAI, Ideogram). Use kind='openrouter' with a prompt and model to call text-to-image models (leave model empty to let the use_case cascade choose). For template SVGs, use kind='hero', 'card', 'icon', 'logo', or 'testimonial'. Parameters: kind, output_path (required), prompt, model, primary_color, secondary_color, accent_color, title, subtitle, icon (single emoji), initials, text, width, height.",
    "name": "image_gen",
    "parameters": {
     "properties": {
@@ -632,7 +632,7 @@
       "type": "string"
      },
      "use_case": {
-      "description": "Use case for auto model selection (kind='openrouter' only). Cascade: hero\u2192flux.2-pro, logo\u2192recraft vector, photo\u2192flux.2-max, diagram\u2192gemini, social\u2192riverflow fast, text\u2192seedream, brand\u2192mai-image, general\u2192riverflow free",
+      "description": "Use case for auto model selection (kind='openrouter' only): it picks the model cascade.",
       "enum": [
        "hero",
        "logo",
@@ -820,7 +820,7 @@
  },
  {
   "function": {
-   "description": "Execute a PowerShell command on Windows 11. Working directory / workspace root: C:\\Users\\tesse\\Documents\\Vibe Coding\\Weebot-wt-h17. Accepts optional 'timeout' in seconds (default: 30, max: 300). Diagnostic shortcuts: system_info, processes, network_test, list_workspace. Run Python with the python_execute tool, not `python -c` here (inline scripts need approval), and write file contents with file_editor.",
+   "description": "Execute a PowerShell command on Windows 11. Working directory / workspace root: <workspace>. Accepts optional 'timeout' in seconds (default: 30, max: 300). Diagnostic shortcuts: system_info, processes, network_test, list_workspace. Run Python with the python_execute tool, not `python -c` here (inline scripts need approval), and write file contents with file_editor.",
    "name": "powershell",
    "parameters": {
     "properties": {
@@ -1396,7 +1396,7 @@
  },
  {
   "function": {
-   "description": "Generate short video clips from text descriptions using AI video models. Supported models (via OpenRouter): Kling Video, Google Veo, ByteDance Seedance, MiniMax Hailuo, Alibaba Wan, xAI Grok Imagine Video, OpenAI Sora. Parameters: prompt (required), output_path (required), model (optional override), use_case (auto-select cascade: short/cinematic/product/brand/general). Saves output as MP4 file and returns the file path.",
+   "description": "Generate short video clips from text descriptions using AI video models. Parameters: prompt (required), output_path (required), model (optional override), use_case (auto-select cascade: short/cinematic/product/brand/general). Saves output as MP4 file and returns the file path.",
    "name": "video_gen",
    "parameters": {
     "properties": {
@@ -1413,7 +1413,7 @@
       "type": "string"
      },
      "use_case": {
-      "description": "Use case for auto model selection. Cascade: short\u2192seedance-fast, cinematic\u2192sora/veo, product\u2192wan/veo, brand\u2192grok/veo, general\u2192grok/wan/veo",
+      "description": "Use case for auto model selection: it picks the model cascade.",
       "enum": [
        "short",
        "cinematic",
@@ -1595,39 +1595,24 @@
  },
  {
   "function": {
-   "description": "Download a video or extract MP3 audio from any yt-dlp-supported site (YouTube, Twitter/X, TikTok, Instagram, Vimeo, Dailymotion, Facebook, Reddit, Twitch, and 1000+ more). Parameters: url (required), output_path (optional, auto-generated if empty), format (mp4/webm/mkv/mp3/audio), quality (best/worst/resolution), cookies (path to Netscape-format cookies file for age-restricted videos), js_runtime (path to Deno/Node.js executable for EJS extractors). Video duration is limited to 10 minutes (YouTube only). For MP3: extracts audio and converts to MP3 (320kbps best quality). After download, the file path is returned.\n\nDownload strategies:\n- Normal: works as-is for any supported site.\n- Age-restricted: Use the cookies param with a Playwright cookie export.\n- JS runtime error: Install Deno (winget install DenoLand.Deno), then pass its path as js_runtime.\n- Fallback: Use video_ingest tool for transcript/subtitles instead.",
+   "description": "Download a video or extract MP3 audio from YouTube, Twitter/X, TikTok, Instagram, Threads and 1800+ other sites, using the Yoinks downloader. Parameters: url (required, http or https), output_path (optional, auto-generated under Output/videos/ if empty), format ('mp4' = best video, 'mp3' = audio only). Quality is always the best available; there are no resolution, container, cookie or JS-runtime options. A single video only, never a playlist. After download, the file path is returned.\n\nIf the download fails: use video_ingest to fetch the transcript/subtitles, or web_search to find the same video on another platform.",
    "name": "youtube_download",
    "parameters": {
     "properties": {
-     "cookies": {
-      "description": "Path to Netscape-format cookies file for age-restricted videos",
-      "type": "string"
-     },
      "format": {
-      "description": "Output format: mp4, webm, mkv, mp3 (audio extraction), or audio (m4a) (default mp4)",
+      "description": "mp4 = best video (default), mp3 = audio only",
       "enum": [
        "mp4",
-       "webm",
-       "mkv",
-       "mp3",
-       "audio"
+       "mp3"
       ],
-      "type": "string"
-     },
-     "js_runtime": {
-      "description": "Path to Deno/Node.js for yt-dlp EJS extractors",
       "type": "string"
      },
      "output_path": {
       "description": "Output file path (auto-generated if empty)",
       "type": "string"
      },
-     "quality": {
-      "description": "Quality: best, worst, or resolution like 1080p, 720p (default best)",
-      "type": "string"
-     },
      "url": {
-      "description": "Video URL from YouTube, Twitter/X, TikTok, Instagram, Vimeo, Dailymotion, Facebook, Reddit, Twitch, or any yt-dlp-supported site",
+      "description": "Video page URL (http or https)",
       "type": "string"
      }
     },

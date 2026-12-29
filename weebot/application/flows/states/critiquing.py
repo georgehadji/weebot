@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 class CritiquingState(FlowState):
     """Validates a plan before allowing execution to proceed."""
 
-    status = AgentStatus.PLANNING  # Reuses PLANNING status to avoid adding new enum values
+    status = AgentStatus.CRITIQUING
 
     def __init__(self, critic: PlanCriticService | None = None) -> None:
         """Initialize critiquing state.

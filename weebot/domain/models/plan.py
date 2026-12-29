@@ -21,6 +21,20 @@ class StepStatus(str, Enum):
     UNVERIFIED = "unverified"  # executed, but evidence did not support completion
 
 
+# How a StepEvent's status folds back into a stored plan on resume. One table, because the
+# indexed lookup (`SessionMemory.find_last_plan`) and the scan fallback (`Session.get_last_plan`)
+# each kept their own copy. `unverified` has no emitter yet: the evidence gate records it in a
+# PlanEvent, which resume reads directly. The entry keeps the table complete for the day a
+# StepEvent carries it, instead of dropping the step back to its planned status.
+STEP_EVENT_STATUS: dict[str, StepStatus] = {
+    "started": StepStatus.RUNNING,
+    "running": StepStatus.RUNNING,
+    "completed": StepStatus.COMPLETED,
+    "failed": StepStatus.FAILED,
+    "unverified": StepStatus.UNVERIFIED,
+}
+
+
 class PlanStatus(str, Enum):
     CREATED = "created"
     UPDATED = "updated"
@@ -219,21 +233,29 @@ class Plan(BaseModel):
 
         Keeps completed (and unverified — awaiting retry, not yet resolved)
         steps from the original and appends new pending steps from the
-        updated plan. Deduplicates by both step ID and description prefix
-        (first 80 chars) to prevent the LLM from re-adding already-done or
-        already-attempted work under fresh IDs.
+        updated plan. Deduplicates by description prefix (first 80 chars) to
+        prevent the LLM from re-adding already-done or already-attempted work
+        under fresh IDs. A step whose text differs but whose ID a retained
+        step already holds is a rewrite: it is kept under a new ID.
         """
         retained = [s for s in self.steps if s.is_done() or s.status is StepStatus.UNVERIFIED]
-        retained_ids = {s.id for s in retained}
+        taken = {s.id for s in retained}
         retained_descs = {s.description.strip().lower()[:80] for s in retained}
-        fresh = [
-            s
-            for s in updated.steps
-            if not s.is_done()
-            and s.status is not StepStatus.UNVERIFIED
-            and s.id not in retained_ids
-            and s.description.strip().lower()[:80] not in retained_descs
-        ]
+        fresh: list[Step] = []
+        for s in updated.steps:
+            if (
+                s.is_done()
+                or s.status is StepStatus.UNVERIFIED
+                or s.description.strip().lower()[:80] in retained_descs
+            ):
+                continue
+            new_id = s.id
+            while new_id in taken:  # a rewrite that kept a done step's id: keep it, under its own
+                new_id += "~r"
+            if new_id != s.id:
+                taken.add(new_id)
+                s = s.model_copy(update={"id": new_id})
+            fresh.append(s)
         return self.model_copy(update={"steps": retained + fresh, "status": PlanStatus.UPDATED})
 
     def is_complete(self) -> bool:

@@ -466,25 +466,21 @@ def denied_result(request: ToolCallApproval) -> ToolResult:
 def mark_tool_approval_pending(session: Any, event: Any) -> Any:
     """Pause bookkeeping for a ToolApprovalEvent: gate + what a "yes" approves.
 
-    Sets the same ``_user_gate_pending`` key as ``_mark_user_gate`` in
-    flows/states/executing.py (FlowRouter routes the reply on it), plus
+    Sets the same pending-gate marker as ``mark_user_gate`` in
+    flows/states/_execution_gates.py (FlowRouter routes the reply on it), plus
     ``_tool_approval_pending`` for ``record_flow_reply``.
     """
     logger.info(
         "Tool '%s' requires approval (%s): %s", event.tool_name, event.risk_level, event.reason
     )
-    extra = {
-        **session.context.extra,
-        "_user_gate_pending": "tool_approval",
-        "_tool_approval_pending": {
+    return session.with_pending_gate(
+        "tool_approval",
+        _tool_approval_pending={
             "tool_name": event.tool_name,
             "fingerprint": event.fingerprint,
             "allow_always": event.allow_always,
             "pattern": event.pattern,
         },
-    }
-    return session.model_copy(
-        update={"context": session.context.model_copy(update={"extra": extra})}
     )
 
 

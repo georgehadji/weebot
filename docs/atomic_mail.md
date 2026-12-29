@@ -157,6 +157,7 @@ Enforcement responsibility lies in the **agent loop**, not in this tool.  See
 | **Circuit breaker** | Opens after 3 consecutive failures; 60 s cooldown |
 | **Concurrency** | `max_concurrent=1` (credential-file-bound) |
 | **Timeout** | 60 s per request |
+| **Timed-out send** | Reported as `OUTCOME UNKNOWN` (`outcome="unknown"`): the send may still complete. Check the Sent mailbox before resending. No `jmap_request` runs until the abandoned send ends. A send that fails with an unexpected error is reported the same way |
 | **Health check** | `tool.health_check()` — flag-gated; calls `help` offline |
 
 When the circuit is open, `execute()` returns a typed error immediately without

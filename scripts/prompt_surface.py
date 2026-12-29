@@ -40,6 +40,7 @@ def render() -> dict[str, str]:
     from weebot.application.agents.executor._system_prompt import load_executor_system_prompt
     from weebot.application.models.prompt_layout import canonical_tools
     from weebot.application.services.tool_registry import RoleBasedToolRegistry
+    from weebot.config.settings import WORKSPACE_ROOT
 
     surfaces: dict[str, str] = {}
     base = load_executor_system_prompt()
@@ -52,9 +53,12 @@ def render() -> dict[str, str]:
     # must see. The search port opens no database until it is used.
     wiring = {"collaborators": {"search_history": {"search": SqliteSessionSearch.at(":memory:")}}}
     registry = RoleBasedToolRegistry(wiring=lambda: wiring)
+    # The powershell tool names the checkout folder, which must not be part of the lock.
+    here = f"workspace root: {json.dumps(str(WORKSPACE_ROOT))[1:-1]}."
     for role in ROLES:
         tools = canonical_tools(registry.create_tool_collection(role).to_params())
-        surfaces[f"tools.{role}"] = json.dumps(tools, indent=1, sort_keys=True) + "\n"
+        text = json.dumps(tools, indent=1, sort_keys=True) + "\n"
+        surfaces[f"tools.{role}"] = text.replace(here, "workspace root: <workspace>.")
     return surfaces
 
 

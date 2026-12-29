@@ -16,12 +16,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 import time
 from typing import Any, ClassVar
 from weebot.domain.models.output_trust import OutputTrust
 
 from weebot.tools.base import BaseTool, ToolResult
 from weebot.core.circuit_breaker import CircuitBreaker
+from weebot.core.jmap_ops import request_sends_mail
 
 try:
     # Reach Prometheus metrics through the application bridge so the tools
@@ -44,6 +46,32 @@ _BREAKER = CircuitBreaker(failure_threshold=3, cooldown_seconds=60.0)
 _BREAKER_ID = "atomic_mail"
 
 _ACTIONS = ("register", "jmap_request", "help")
+
+# A timed-out send keeps running in its abandoned worker thread. Each entry is set when that
+# thread ends; until then no jmap_request may run, or a Sent check could miss the message.
+_unfinished_sends: list[threading.Event] = []
+
+
+def _send_still_running() -> bool:
+    _unfinished_sends[:] = [done for done in _unfinished_sends if not done.is_set()]
+    return bool(_unfinished_sends)
+
+
+def _tracked(handler, action: str, args: dict, done: threading.Event) -> dict:
+    try:
+        return handler(action, args)
+    finally:
+        done.set()
+
+
+def _unknown_send(why: str) -> ToolResult:
+    """A send that failed after it may have gone out: tell the agent to look in Sent first."""
+    return ToolResult.error_result(
+        f"Atomic Mail send {why}. OUTCOME UNKNOWN: the message may or may not have been sent. "
+        "Do not send it again yet: first look in the Sent mailbox (a read-only jmap_request, "
+        "e.g. Email/query on Sent) and only resend if it is not there.",
+        outcome="unknown",
+    )
 
 
 def _load_handle_tool_call():
@@ -161,11 +189,19 @@ class AtomicMailTool(BaseTool):
                 f"Unknown action '{action}'. Must be one of: {', '.join(_ACTIONS)}."
             )
 
+        if action == "jmap_request" and _send_still_running():
+            return ToolResult.error_result(
+                "A mail send that timed out earlier is still running, so its outcome is not "
+                "known yet. Wait a few seconds, then check the Sent mailbox before sending again.",
+                outcome="unknown",
+            )
+
         breaker_result = await _BREAKER.evaluate(_BREAKER_ID)
         if not breaker_result.allowed:
             return ToolResult.error_result(
                 f"Atomic Mail service temporarily unavailable (circuit open): "
-                f"{breaker_result.reason}"
+                f"{breaker_result.reason}. If a send timed out, wait for the cooldown and "
+                "check the Sent mailbox before sending again."
             )
 
         if action == "jmap_request":
@@ -177,22 +213,31 @@ class AtomicMailTool(BaseTool):
                 )
 
         args = self._build_args(action, kwargs)
+        sends = request_sends_mail(kwargs)
+        done = threading.Event()
         t0 = time.monotonic()
 
         try:
             handle_tool_call = _load_handle_tool_call()
             raw: dict = await asyncio.wait_for(
-                asyncio.to_thread(handle_tool_call, action, args),
+                asyncio.to_thread(_tracked, handle_tool_call, action, args, done),
                 timeout=self.default_timeout_seconds,
             )
         except TimeoutError:
             await _BREAKER.record_failure(_BREAKER_ID)
+            if sends:
+                # The worker thread is abandoned, not stopped: the message may still go out.
+                _unfinished_sends.append(done)
+                _log.warning("AtomicMailTool send timed out (outcome unknown): not retried")
+                return _unknown_send(f"timed out after {self.default_timeout_seconds}s")
             return ToolResult.error_result(
                 f"Atomic Mail request timed out after {self.default_timeout_seconds}s."
             )
         except Exception as exc:
             await _BREAKER.record_failure(_BREAKER_ID)
             _log.error("AtomicMailTool unexpected error (action=%s): %s", action, exc)
+            if sends:
+                return _unknown_send(f"failed ({exc})")
             return ToolResult.error_result(f"Atomic Mail error: {exc}")
 
         elapsed_ms = int((time.monotonic() - t0) * 1000)
