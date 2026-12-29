@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict, deque
 
 from weebot.domain.models.event import AgentEvent, MessageEvent, PlanEvent, WaitForUserEvent
-from weebot.domain.models.plan import Plan
+from weebot.domain.models.plan import STEP_EVENT_STATUS, Plan
 
 
 class SessionMemory:
@@ -48,16 +48,7 @@ class SessionMemory:
                 continue
             step_event = events[step_idx]
             if isinstance(step_event, StepEvent) and step_event.step_id:
-                # Map StepEvent status to StepStatus
-                from weebot.domain.models.plan import StepStatus as PS
-
-                status_map = {
-                    "started": PS.RUNNING,
-                    "running": PS.RUNNING,
-                    "completed": PS.COMPLETED,
-                    "failed": PS.FAILED,
-                }
-                new_status = status_map.get(step_event.status)
+                new_status = STEP_EVENT_STATUS.get(step_event.status)
                 if new_status is not None:
                     plan = plan.update_step_status(step_event.step_id, new_status)
 
