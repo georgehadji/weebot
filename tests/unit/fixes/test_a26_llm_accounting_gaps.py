@@ -211,11 +211,11 @@ async def test_a_paid_media_call_reaches_the_meter_sink():
 
     media_spend.set_media_spend_sink(sink)
     try:
-        await media_spend.record_media_call("krea/krea-2-large", "image")
+        await media_spend.record_media_call("meta/muse-image-2", "image")
         await media_spend.record_media_call("some/new-video-model", "video")
     finally:
         media_spend.set_media_spend_sink(None)
-    assert seen == [("krea/krea-2-large", 0.06, True), ("some/new-video-model", 0.5, True)]
+    assert seen == [("meta/muse-image-2", 0.01, True), ("some/new-video-model", 0.5, True)]
 
 
 async def test_a_grant_raises_the_limit_the_cascade_stops_at(monkeypatch):
