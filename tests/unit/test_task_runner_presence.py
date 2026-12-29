@@ -62,6 +62,10 @@ async def test_start_direct_publishes_running_presence():
         if isinstance(c.args[0], SessionPresenceEvent)
     ]
     assert any(p.status == "running" and p.about_session_id == "s1" for p in presence_calls)
+    # The frame carries what the new status allows, so an open session view updates its controls
+    # (T13); it is the lifecycle table's list, not a second copy of it.
+    running = next(p for p in presence_calls if p.status == "running")
+    assert running.allowed_actions == SessionStatus.RUNNING.allowed_actions == ["steer", "cancel"]
     # SessionPresenceEvent must not carry a routing session_id — it needs
     # to reach the global rail, not just this session's own socket.
     assert all(p.session_id == "" for p in presence_calls)

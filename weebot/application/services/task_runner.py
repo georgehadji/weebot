@@ -15,7 +15,7 @@ from weebot.application.ports.llm_port import LLMPort
 from weebot.application.ports.state_repo_port import StateRepositoryPort
 from weebot.application.ports.task_queue_port import TaskQueuePort
 from weebot.domain.models.session import (
-    FAILURE_REASON_KEY,
+    FAILURE_REASON_KEY as _FAILURE_KEY,
     Session,
     SessionAction,
     SessionStatus,
@@ -44,7 +44,6 @@ class PrioritizedSession:
 _RESUME_DRAIN_WAIT_S = 5.0
 _CLOSING_SAVE_TRIES = 3  # compare-and-set attempts for a run's closing save
 _RETRIES_KEY = "retries_remaining"
-_FAILURE_KEY = FAILURE_REASON_KEY
 _CANCELLABLE = SessionStatus.allowing(SessionAction.CANCEL)
 _INTERRUPTED_REASON = (
     "interrupted: the server stopped while this session was running. "
@@ -237,6 +236,7 @@ class TaskRunner:
                 SessionPresenceEvent(
                     about_session_id=session.id,
                     status=session.status.value,
+                    allowed_actions=session.status.allowed_actions,
                     title=session.title or "",
                     owner_user_id=session.user_id or "",
                 )

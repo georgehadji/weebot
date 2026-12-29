@@ -57,6 +57,18 @@ describe("PlanChecklist", () => {
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("0");
   });
 
+  it("says so when the plan failed, instead of reading as still in progress", () => {
+    render(<PlanChecklist status="failed" steps={[step("a", "completed"), step("b", "failed"), step("c", "pending")]} />);
+    expect(screen.getByText("Plan failed · 1 of 3 done")).toBeTruthy();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuetext")).toBe("Plan failed, 1 of 3 done");
+  });
+
+  it("a plan in any other status shows plain progress", () => {
+    render(<PlanChecklist status="running" steps={[step("a", "completed"), step("b", "pending")]} />);
+    expect(screen.getByText("1 of 2 done")).toBeTruthy();
+    expect(screen.queryByText(/Plan failed/)).toBeNull();
+  });
+
   it("is not a second live region", () => {
     const { container } = render(<PlanChecklist steps={[step("a", "completed")]} />);
     expect(container.querySelector("[aria-live], [role=status], [role=alert]")).toBeNull();
