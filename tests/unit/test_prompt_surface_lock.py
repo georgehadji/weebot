@@ -52,3 +52,13 @@ def test_a_surface_added_or_removed_fails(surface):
 
 def test_no_lock_file_fails_with_the_command_to_make_one(surface):
     assert "--update" in surface.check(dict(SURFACES))[0]
+
+
+def test_the_checkout_folder_is_not_in_the_surface(surface):
+    """A lock that names the folder fails in every other checkout."""
+    from weebot.config.settings import WORKSPACE_ROOT
+
+    admin = surface.render()["tools.admin"]
+
+    assert "workspace root: <workspace>." in admin
+    assert f"workspace root: {WORKSPACE_ROOT}" not in admin.replace("\\\\", "\\")
