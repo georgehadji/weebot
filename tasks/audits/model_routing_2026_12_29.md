@@ -5,7 +5,7 @@ date: 2026-12-29
 
 # Model routing against current scores and prices (2026-12-29)
 
-Follows [model_routing_2026_11_03.md](model_routing_2026_11_03.md). Sources, all read 2026-12-29: the OpenRouter model list (491 text models, 481 after filtering), per-endpoint prices and data policies from OpenRouter, and Artificial Analysis (AA) scores and arenas. No billed Weebot run was made, so nothing below is measured on Weebot's own tasks unless it says so.
+Follows [model_routing_2026_11_03.md](model_routing_2026_11_03.md). Sources, all read 2026-12-29: the OpenRouter model list (491 text models, 481 after filtering), per-endpoint prices and data policies from OpenRouter, and Artificial Analysis (AA) scores and arenas. Only the last section, Haiku against Sol, is measured on billed Weebot runs.
 
 ## Method
 
@@ -54,10 +54,11 @@ MiniMax-M3.1-Flash, MiMo-V2.6-Flash, Qwen3.8-Flash, Gemini 3.8 Flash and GPT-5.6
 
 `PREMIUM_MODELS` loses Kimi: Flash costs $0.30/$1.20 per million tokens. `MODEL_FALLBACK_NON_OPENROUTER` stays on GPT-6 Luna, because those clients cannot call a Meta model.
 
+Opus and Sonnet move from 5.5 to 5.6 wherever they are routed: the user allowed both on 2026-12-29. The token price is the same. At their default effort (medium) AA scores Sonnet 5.6 at 49 ($0.74 per task) and Opus 5.6 at 59 ($1.62); it no longer lists 5.5. Sonnet stays behind Sol 6.2, which scores 48 at $0.47. `MODEL_FACTORY_ANTHROPIC` is now `claude-sonnet-5-6`: Anthropic's own API spells versions with dashes, and the old value `claude-sonnet-5.5` was not one of its ids.
+
 ## Considered and not used
 
 - **Mistral 5 Flash.** Best AB score, but OpenRouter's cheapest host for it ("Mistral Contributor") keeps prompts and trains on them, and Weebot sends no `data_collection` preference.
-- **Opus 5.6 and Sonnet 5.6.** Same price as 5.5 and stronger, but the user's rule of 2026-10-23 allows only Claude 5.5.
 - **GLM-5.4, Qwen4 Max, MiniMax M4, Gemini Helium.** Each costs more per task than Sol 6.2 and scores lower.
 
 ## Applied: images and video
@@ -74,12 +75,27 @@ Ranked on AA's text-to-image and text-to-video arenas against price.
 
 Five routed ids no longer existed on OpenRouter: `openai/sora-2-pro` (first for cinematic), `alibaba/wan-2.7` (first for product), `alibaba/wan-2.6`, `bytedance/seedance-1-5-pro`, `microsoft/mai-image-2.5`. The `MODEL_IMAGE_*` and `MODEL_VIDEO_*` constants and five `get_*` / `describe_*` helpers had no caller and are gone.
 
+## Media tools: endpoints fixed
+
+`VideoGenTool` and `ImageGenTool` posted to `/chat/completions`, where OpenRouter serves almost none of the routed media models. `ImageGenTool` now posts to `/api/v1/images`. `VideoGenTool` submits a job to `/api/v1/videos`, polls it for up to 10 minutes and downloads the clip; its tool limit rises from 180 s to 900 s. A job that may have been billed stops the cascade, so a clip is not bought twice. The API key goes only to `openrouter.ai` hosts. Every routed OpenRouter image and video id is in the live list of its endpoint. This is tested against a fake server only: no image or clip was bought.
+
 ## Found and not fixed
 
-1. **The media tools call the wrong OpenRouter endpoint.** `VideoGenTool` and `ImageGenTool` post to `/chat/completions`. OpenRouter's docs say video needs `POST /api/v1/videos` (a job to poll) and image-only models need `POST /api/v1/images`. Of the image models routed before this change, only Gemini 2.5 Flash Image is listed for chat completions; of the videos, none. After it, Nano Banana 3 is, so images work without a direct key; OpenRouter video does not work until the tool calls `/api/v1/videos`. Gemini Omni 1.2 Flash does answer on chat completions, but it is not routed: whether the tool can read its answer is unchecked, and an unread answer is still billed (about $0.84). All of this is read from the model list and docs, not from a live call.
-2. **DeepSeek direct runs without thinking.** With `DEEPSEEK_API_KEY` set, that API is tried first, with thinking off unless a caller asks for effort. AA scores that mode 25, not 37, and at a higher price than the OpenRouter hosts. DeepSeek's own endpoint also trains on prompts.
-3. **Nothing tests media ids against a live list**, which is how the five dead ones stayed.
+1. **DeepSeek direct runs without thinking.** With `DEEPSEEK_API_KEY` set, that API is tried first, with thinking off unless a caller asks for effort. AA scores that mode 25, not 37, and at a higher price than the OpenRouter hosts. DeepSeek's own endpoint also trains on prompts.
+2. **Nothing tests media ids against a live list**, which is how the five dead ones stayed.
+3. **xAI direct video** still posts to xAI's `/chat/completions`. Not checked against xAI's docs. An error there falls through to OpenRouter.
 
-## Needs a billed eval before switching
+## Haiku 5.5 against Sol 6.2: billed eval
 
-**Haiku first for planner, researcher and reviewer.** Weebot's own billed eval of 2026-10-23 had Haiku tied with the stronger models at 3x to 18x lower cost, so these stay. Public scores disagree: at the same cost per AA task, Sol 6.2 scores 48 against 22, and 34 against 4 on factuality. The researcher role carries the most risk, because that eval did not test made-up facts.
+Public scores put Haiku far behind (22 against 48), so both ran the same tasks on 2026-12-29 through Weebot's own `PlannerAgent`, `CodeReviewerService` and OpenRouter adapter. Everything was graded by code. Total cost about $0.48, estimated from token counts at list price.
+
+| Role | Task | Haiku 5.5 | Sol 6.2 | Cost, Haiku / Sol |
+|---|---|---|---|---|
+| planner | order 14 items under 20 rules, 12 plans | 10/12 | 6/12 | $0.031 / $0.260 |
+| researcher | 6 documents of about 22,000 characters, 10 questions each, with corrections, joins, sums and 2 unanswerable | 57/60 | 60/60 | $0.011 / $0.074 |
+| reviewer | 10 buggy and 6 correct functions, each twice | 25/32 | 28/32 | $0.006 / $0.062 |
+
+**Haiku stays first for all three.** It costs 7 to 10 times less, and no difference is statistically significant (Fisher exact: planner p = 0.19, reviewer p = 0.51). Both models answered all 12 unanswerable questions with "unknown".
+
+- The reviewer is the closest call. Sol named the bug in 20 of 20 buggy cases, Haiku in 17 of 20; it approved one bug, a `raise e` after the `except` block, both times. Each wrongly flagged 4 of 12 correct functions.
+- Limits: the samples are small, the tasks are synthetic, and the researcher answered from a supplied text, not from a web search. Sol's researcher runs had `max_tokens=6000`, because the account had too little credit for an uncapped call.

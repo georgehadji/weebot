@@ -15,7 +15,7 @@ from weebot.core.model_cascade_tracker import CascadeTier
 
 async def test_a_premium_probe_is_labelled_premium(monkeypatch):
     cascade = CascadeExecutor(llm=object(), tools=ToolCollection(), agent_role="executor",
-                              pinned_model="anthropic/claude-opus-5.5")
+                              pinned_model="anthropic/claude-opus-5.6")
     tiers = []
 
     async def _try(messages, model, *a, tier=None, **k):
@@ -28,7 +28,7 @@ async def test_a_premium_probe_is_labelled_premium(monkeypatch):
     monkeypatch.setattr(cascade, "_cascade_try_chat", _try)
     monkeypatch.setattr(cascade, "get_credits_and_filter_direct", _no_filter)
     await cascade.call_with_cascade([{"role": "user", "content": "hi"}], "x")
-    assert tiers[0] == ("anthropic/claude-opus-5.5", CascadeTier.PREMIUM)
+    assert tiers[0] == ("anthropic/claude-opus-5.6", CascadeTier.PREMIUM)
 
 
 def test_free_and_budget_ids():

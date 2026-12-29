@@ -10,7 +10,9 @@ as an optional backend when REPLICATE_API_TOKEN is configured.
 
 from __future__ import annotations
 
+import base64
 import logging
+import mimetypes
 import os
 import re
 import uuid
@@ -270,15 +272,14 @@ class ImageGenTool(BaseTool):
 
     output_trust: ClassVar[OutputTrust] = OutputTrust.LOCAL
 
-    default_timeout_seconds: int = 90
+    default_timeout_seconds: int = 270  # two models at the 120 s request limit
     name: str = "image_gen"
     description: str = (
         "Generate images for websites: hero banners, cards, icons, logos, "
         "testimonial avatars, custom SVGs, and AI-generated images via OpenRouter "
         "or direct APIs (xAI, Ideogram). "
         "Use kind='openrouter' with a prompt and model to call text-to-image models "
-        "like Sourceful Riverflow (FREE), Flux.2 Pro (photorealistic), Recraft (vectors), "
-        "Ideogram (text/logos, best typography), or Gemini Flash Image (diagrams/UI). "
+        "(leave model empty to let the use_case cascade choose). "
         "For template SVGs, use kind='hero', 'card', "
         "'icon', 'logo', or 'testimonial'. "
         "Parameters: kind, output_path (required), prompt, model, "
@@ -685,19 +686,14 @@ class ImageGenTool(BaseTool):
             if xai_result is not None:
                 return xai_result
 
-            payload = {
-                "model": model,
-                "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
-                "modalities": ["image", "text"],
-            }
-
+            paid = False
             try:
                 async with (
                     aiohttp.ClientSession() as session,
                     session.post(
-                        f"{OPENROUTER_API_BASE}/chat/completions",
+                        f"{OPENROUTER_API_BASE}/images",
                         headers=headers,
-                        json=payload,
+                        json={"model": model, "prompt": prompt},
                         timeout=aiohttp.ClientTimeout(total=120),
                     ) as resp,
                 ):
@@ -706,43 +702,30 @@ class ImageGenTool(BaseTool):
                         last_error = f"{model}: HTTP {resp.status} — {error_text[:150]}"
                         continue  # try next model in cascade
 
-                    # A 200 was billed. From here a missing image, a failed download or an
-                    # odd format stops the cascade: the next model would be paid for again.
+                    # A 200 was billed. From here a missing or undecodable image stops the
+                    # cascade: the next model would be paid for again.
+                    paid = True
                     await record_media_call(model, "image")
                     result = await resp.json()
-                    choice = result.get("choices", [{}])[0]
-                    message = choice.get("message", {})
-
-                    # Extract image URL/data from response
-                    url = self._extract_image_url(message, result)
-                    if not url:
+                    image = (result.get("data") or [{}])[0]
+                    if not image.get("b64_json"):
                         last_error = f"{model}: no image in response (billed; not retrying)"
                         break
 
-                    # Save the image
                     path = Path(output_path)
+                    # A vector model answers SVG whatever the caller named the file, and a
+                    # raster model never does: name the file after what came back.
+                    media_type = image.get("media_type") or ""
+                    if media_type and (media_type == "image/svg+xml") != (
+                        path.suffix.lower() == ".svg"
+                    ):
+                        path = path.with_suffix(mimetypes.guess_extension(media_type) or ".png")
                     path.parent.mkdir(parents=True, exist_ok=True)
-
-                    if url.startswith("data:image"):
-                        import base64 as _b64
-
-                        _, b64_data = url.split(",", 1)
-                        path.write_bytes(_b64.b64decode(b64_data))
-                    elif url.startswith("http"):
-                        download_result = await self._download_image(
-                            url, output_path, model, prompt
-                        )
-                        if download_result is not None:
-                            return download_result
-                        last_error = f"{model}: download failed (billed; not retrying)"
-                        break
-                    else:
-                        last_error = f"{model}: unsupported format {url[:80]} (billed)"
-                        break
+                    path.write_bytes(base64.b64decode(image["b64_json"]))
 
                     size = path.stat().st_size
                     return ToolResult(
-                        output=f"Generated image via {model}: {output_path} ({size} bytes)",
+                        output=f"Generated image via {model}: {path} ({size} bytes)",
                         data={
                             "path": str(path.resolve()),
                             "model": model,
@@ -759,6 +742,8 @@ class ImageGenTool(BaseTool):
                 continue
             except Exception as exc:
                 last_error = f"{model}: {exc}"
+                if paid:
+                    break
                 continue
 
         # All API models failed — fall back to SVG template
@@ -769,31 +754,6 @@ class ImageGenTool(BaseTool):
             f"Last error: {last_error}. "
             f"Ensure OpenRouter image generation credits are available.",
         )
-
-    @staticmethod
-    def _extract_image_url(message: dict, result: dict) -> str:
-        """Extract image URL/data from an OpenRouter image model response."""
-        # Try images array first
-        images = message.get("images", [])
-        if images:
-            img = images[0]
-            if isinstance(img, dict):
-                return img.get("image_url", {}).get("url", "")
-            return str(img)
-
-        # Try content blocks
-        content = message.get("content", "")
-        if isinstance(content, list):
-            for part in content:
-                if isinstance(part, dict):
-                    if part.get("type") == "image_url":
-                        return part.get("image_url", {}).get("url", "")
-                    if part.get("type") == "image":
-                        return part.get("source", {}).get("data", "")
-        elif isinstance(content, str) and content.startswith("data:image"):
-            return content
-
-        return ""
 
     @staticmethod
     def _sanitize_output_path(output_path: str) -> Path:

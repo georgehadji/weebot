@@ -82,14 +82,17 @@ _MUSE = MODEL_CASCADE_TIER2
 _TERRA = MODEL_CASCADE_TIER3
 _SOL = MODEL_CASCADE_TIER4
 _KIMI = "moonshotai/kimi-k3.2-flash"
-_SONNET = "anthropic/claude-sonnet-5.5"
-_OPUS = "anthropic/claude-opus-5.5"
+_SONNET = "anthropic/claude-sonnet-5.6"
+_OPUS = "anthropic/claude-opus-5.6"
 _HAIKU = "anthropic/claude-haiku-5.5"
 
-# User rule (2026-10-23): of Claude models, only Opus, Sonnet and Haiku 5.5;
-# never Fable. Paths that pick from the live list (the cascade's rescue, the
-# ACR pool) filter through this. Pinned by tests/unit/test_claude_model_rule.py.
-_ALLOWED_CLAUDE = re.compile(r"^(anthropic/)?claude-(opus|sonnet|haiku)-5[.-]5(:[a-z]+)?$")
+# User rule (2026-10-23, widened 2026-12-29): of Claude models, only Opus and
+# Sonnet 5.5 or 5.6 and Haiku 5.5; never Fable. Paths that pick from the live list
+# (the cascade's rescue, the ACR pool) filter through this. Pinned by
+# tests/unit/test_claude_model_rule.py.
+_ALLOWED_CLAUDE = re.compile(
+    r"^(anthropic/)?claude-((opus|sonnet)-5[.-][56]|haiku-5[.-]5)(:[a-z]+)?$"
+)
 
 
 def claude_model_allowed(model_id: str) -> bool:
@@ -100,10 +103,8 @@ def claude_model_allowed(model_id: str) -> bool:
 # Evidence for every row: tasks/audits/model_routing_2026_12_29.md.
 ROLE_MODEL_CONFIG: dict[str, list[str]] = {
     # Reasoning-heavy, one call per plan: quality per dollar at the top end.
-    # Haiku 5.5 first for planner and researcher: on the 2026-10-23 billed
-    # hard-task eval it tied the previous primaries at 3x to 10x lower cost
-    # (tasks/remaining_fix_plan.md); the previous primary is fallback 1. Public
-    # scores now disagree, so this awaits a new billed eval.
+    # Haiku 5.5 first for planner and researcher: billed 2026-12-29 against Sol
+    # 6.2, 10/12 vs 6/12 plans and 57/60 vs 60/60 answers at 1/7 to 1/8 the cost.
     "planner": [_HAIKU, _SOL, _KIMI],
     "planner_sub": [_SOL, _DEEPSEEK, _HAIKU],
     # Highest volume: the agentic tool loop.
@@ -113,8 +114,8 @@ ROLE_MODEL_CONFIG: dict[str, list[str]] = {
     # (tasks/audits/model_routing_2026_10_23.md). Sonnet is fallback 1. Haiku
     # is out: 2/3 in multi-step coding runs (it rewrote a task's input).
     "coder": [_SOL, _SONNET, _KIMI, _DEEPSEEK],
-    # Haiku 5.5 tied Sol 6/6 on the billed subtle-bug eval at ~1/12 the cost.
-    # Sol is fallback 1.
+    # Haiku 5.5: 25/32 vs Sol's 28/32 on the billed 2026-12-29 eval (not a
+    # significant gap) at ~1/10 the cost. Sol is fallback 1.
     "reviewer": [_HAIKU, _SOL, _KIMI, _OPUS],
     "critic": [_SOL, _OPUS, _KIMI],
     "verifier": [_DEEPSEEK, _MUSE, _HAIKU],
@@ -229,7 +230,7 @@ MODEL_DI_SKILLOPT: str = MODEL_CASCADE_TIER4
 # reorders, so both defaults requested a model their endpoint does not serve.
 # Pinned by tests/unit/test_provider_defaults.py.
 MODEL_FACTORY_OPENAI: str = "gpt-6.1-terra"
-MODEL_FACTORY_ANTHROPIC: str = "claude-sonnet-5.5"
+MODEL_FACTORY_ANTHROPIC: str = "claude-sonnet-5-6"  # Anthropic spells versions with dashes
 MODEL_FACTORY_DEEPSEEK: str = MODEL_CASCADE_TIER1
 MODEL_FACTORY_OPENROUTER: str = MODEL_CASCADE_TIER1
 
@@ -268,11 +269,8 @@ MODEL_DEPRECATED_TOOL_AGENT: str = MODEL_BUDGET
 # ========================================================================
 # Ranked on the AA text-to-image and text-to-video arenas against price
 # (tasks/audits/model_routing_2026_12_29.md). No test checks these ids against a
-# live list: the generated catalog covers text models only.
-#
-# shortcut: ImageGenTool and VideoGenTool call /chat/completions, where OpenRouter
-# serves only the google/ image id below; the others answer /api/v1/images and
-# /api/v1/videos and are skipped with an HTTP error until the tools call those.
+# live list: the generated catalog covers text models only. Every OpenRouter image id
+# must be listed by GET /api/v1/images/models, every video id by /api/v1/videos/models.
 _NANO_BANANA = "google/gemini-nano-banana-3"
 _MUSE_IMAGE = "meta/muse-image-2"
 _MAI_IMAGE = "microsoft/mai-image-2.7"
