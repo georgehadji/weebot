@@ -310,7 +310,7 @@ class ImageGenTool(BaseTool):
                     "brand",
                     "general",
                 ],
-                "description": "Use case for auto model selection (kind='openrouter' only). Cascade: hero→flux.2-pro, logo→recraft vector, photo→flux.2-max, diagram→gemini, social→riverflow fast, text→seedream, brand→mai-image, general→riverflow free",
+                "description": "Use case for auto model selection (kind='openrouter' only): it picks the model cascade.",
             },
             "output_path": {
                 "type": "string",

@@ -1,7 +1,7 @@
 """Video generation tool for weebot agents.
 
-Generates short video clips via OpenRouter video models (Kling, Veo, Seedance,
-Hailuo, Wan, Grok Imagine Video, Sora) and direct xAI API.
+Generates short video clips via OpenRouter video models (the cascades are in
+``weebot/config/model_refs.py``) and direct xAI API.
 
 All video models are accessed through OpenRouter's chat completions API with
 modalities hinting for video output. The returned URL is downloaded and saved
@@ -54,10 +54,6 @@ _VIDEO_SUFFIXES: frozenset[str] = frozenset({".mp4", ".webm", ".mov", ".gif", ".
 class VideoGenTool(BaseTool):
     """Generate short video clips using OpenRouter video models.
 
-    Supports OpenRouter's video-capable chat completion models:
-    Kling (Kwaivgi), Google Veo, ByteDance Seedance, MiniMax Hailuo,
-    Alibaba Wan, xAI Grok Imagine Video, and OpenAI Sora.
-
     Usage:
         video_gen(prompt="A cat walking on a beach at sunset", output_path="Output/videos/cat.mp4")
 
@@ -74,8 +70,6 @@ class VideoGenTool(BaseTool):
     name: str = "video_gen"
     description: str = (
         "Generate short video clips from text descriptions using AI video models. "
-        "Supported models (via OpenRouter): Kling Video, Google Veo, ByteDance Seedance, "
-        "MiniMax Hailuo, Alibaba Wan, xAI Grok Imagine Video, OpenAI Sora. "
         "Parameters: prompt (required), output_path (required), model (optional override), "
         "use_case (auto-select cascade: short/cinematic/product/brand/general). "
         "Saves output as MP4 file and returns the file path."
@@ -94,7 +88,7 @@ class VideoGenTool(BaseTool):
             "use_case": {
                 "type": "string",
                 "enum": ["short", "cinematic", "product", "brand", "general"],
-                "description": "Use case for auto model selection. Cascade: short→seedance-fast, cinematic→sora/veo, product→wan/veo, brand→grok/veo, general→grok/wan/veo",
+                "description": "Use case for auto model selection: it picks the model cascade.",
             },
             "output_path": {
                 "type": "string",

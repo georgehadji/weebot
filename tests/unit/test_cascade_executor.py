@@ -286,7 +286,7 @@ class TestRescuePicksByPrice:
             ModelListing(id=m, context_length=ctx, supports_tools=True)
             for m, ctx in [
                 ("anthropic/claude-opus-5.5", 1_000_000),
-                ("deepseek/deepseek-v4.1-flash-1017", 1_000_000),
+                ("deepseek/deepseek-v4.1-flash-1214", 1_000_000),
                 ("unknown/vendor-model", 2_000_000),
             ]
         ])
@@ -298,4 +298,4 @@ class TestRescuePicksByPrice:
 
         executor._llm.chat = _chat
         await executor._live_model_rescue([{"role": "user", "content": "hi"}])
-        assert tried == ["deepseek/deepseek-v4.1-flash-1017"]
+        assert tried == ["deepseek/deepseek-v4.1-flash-1214"]

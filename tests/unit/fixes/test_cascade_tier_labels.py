@@ -33,4 +33,4 @@ async def test_a_premium_probe_is_labelled_premium(monkeypatch):
 
 def test_free_and_budget_ids():
     assert CascadeExecutor._tier_of("vendor/m:free") == CascadeTier.FREE
-    assert CascadeExecutor._tier_of("deepseek/deepseek-v4.1-flash-1017") == CascadeTier.BUDGET
+    assert CascadeExecutor._tier_of("deepseek/deepseek-v4.1-flash-1214") == CascadeTier.BUDGET

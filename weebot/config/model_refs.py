@@ -9,13 +9,15 @@ or a context size here; it is a second copy that drifts (W6.1).
 ``openrouter/auto`` is FORBIDDEN. Every text id below must exist in the catalog
 (``tests/unit/test_routed_models_exist.py``).
 
-Choice, 2026-10-23: value for money per role, scored on the Artificial Analysis
-Intelligence Index (v4.3.2, snapshot 2026-10-17..23) and its per-role component
-(agentic automation, terminal coding, long-context reasoning, factuality,
-writing) against measured cost per task. Ids are plain (no ``:thinking``):
+Choice, 2026-12-29: value for money per role, scored on the Artificial Analysis
+Intelligence Index and its per-role component (agentic automation, terminal
+coding, long-context reasoning, factuality, knowledge work) against cost per
+task, at the reasoning effort Weebot sends. Evidence per role:
+``tasks/audits/model_routing_2026_12_29.md``. Ids are plain (no ``:thinking``):
 that suffix forces ``reasoning_effort="max"`` in OpenAIAdapter, the most
-expensive setting, on every call. Fallbacks come from other providers, so one
-provider outage does not take a role down.
+expensive setting, on every call; a plain id runs at the provider's default.
+Each role's first fallback comes from another lab, so one outage does not take
+a role down.
 """
 
 from __future__ import annotations
@@ -28,25 +30,27 @@ logger = logging.getLogger(__name__)
 # ========================================================================
 # Executor cascade tiers
 # ========================================================================
-MODEL_CASCADE_TIER1: str = "deepseek/deepseek-v4.1-flash-1017"  # user pick, 2026-10-23
+# User pick 2026-10-23 (the -1017 snapshot); -1214 is the same line, newer.
+MODEL_CASCADE_TIER1: str = "deepseek/deepseek-v4.1-flash-1214"
 """Tier 1, the executor workhorse: best agentic-automation score per dollar.
 DeepSeek-direct first when DEEPSEEK_API_KEY is set, OpenRouter fallback."""
 
-MODEL_CASCADE_TIER2: str = "minimax/minimax-m3.1-flash"
-"""Tier 2, budget fallback from another provider; strong agentic automation."""
+MODEL_CASCADE_TIER2: str = "meta/muse-ember-1.1"
+"""Tier 2, budget fallback from another lab: same index as tier 1, the lowest
+cost per task of any model near it, three hosts."""
 
-MODEL_CASCADE_TIER3: str = "xiaomi/mimo-v2.6-pro"
-"""Tier 3, standard: near-frontier long-context reasoning at a mid price."""
+MODEL_CASCADE_TIER3: str = "openai/gpt-6.1-terra"
+"""Tier 3, standard: fast, and far more factual than tiers 1 and 2."""
 
-MODEL_CASCADE_TIER4: str = "openai/gpt-6.1-sol"
+MODEL_CASCADE_TIER4: str = "openai/gpt-6.2-sol"
 """Tier 4, premium: frontier reasoning at a fraction of the top models' cost."""
 
-MODEL_BUDGET: str = "openai/gpt-6-luna"
+MODEL_BUDGET: str = MODEL_CASCADE_TIER2
 """Budget model for non-critical calls (compression, curation, judging):
-cheapest measured cost per task, strict JSON-schema output."""
+strict JSON-schema output, and stronger than GPT-6 Luna at a lower token price."""
 
-MODEL_VISION_PRIMARY: str = "openai/gpt-5.6-luna"
-"""Vision: image input plus tool use at a budget price."""
+MODEL_VISION_PRIMARY: str = MODEL_CASCADE_TIER3
+"""Vision: image input plus tool use, best MMMU-Pro score per dollar."""
 
 # ========================================================================
 # Verbalized Sampling
@@ -74,13 +78,10 @@ MODEL_SEARCH_PERPLEXITY_SONAR: str = "perplexity/sonar"
 # the role model selector and the harness profile resolver), and the two gave
 # `planner`, `executor` and `reviewer` different models.
 _DEEPSEEK = MODEL_CASCADE_TIER1
-_MINIMAX = MODEL_CASCADE_TIER2
-_MIMO_PRO = MODEL_CASCADE_TIER3
+_MUSE = MODEL_CASCADE_TIER2
+_TERRA = MODEL_CASCADE_TIER3
 _SOL = MODEL_CASCADE_TIER4
-_LUNA = MODEL_BUDGET
-# Replaced Gemini 4 Argon (AA 53, $1.99/task, 60 s) on 2026-10-23: AA 55,
-# $2.11/task, 35 s end to end, tool calls verified live through OpenRouter.
-_KIMI = "moonshotai/kimi-k3.1-pro"
+_KIMI = "moonshotai/kimi-k3.2-flash"
 _SONNET = "anthropic/claude-sonnet-5.5"
 _OPUS = "anthropic/claude-opus-5.5"
 _HAIKU = "anthropic/claude-haiku-5.5"
@@ -94,61 +95,54 @@ _ALLOWED_CLAUDE = re.compile(r"^(anthropic/)?claude-(opus|sonnet|haiku)-5[.-]5(:
 def claude_model_allowed(model_id: str) -> bool:
     """False only for a Claude model outside the user's allowed set."""
     return "claude" not in model_id.lower() or bool(_ALLOWED_CLAUDE.match(model_id.lower()))
-_MIMO_FLASH = "xiaomi/mimo-v2.6-flash"
-_QWEN_FLASH = "qwen/qwen3.8-flash"
 
-# 2026-11-03, AA Intelligence Index v5.0 (tasks/audits/model_routing_2026_11_03.md):
-# MiMo-V2.6-Pro fell 46 -> 30 and is kept only where knowledge work (AA-Briefcase)
-# matters: product_manager, designer. GLM-5.3 and GLM-5.3-Flash were dominated and
-# are gone. Haiku-first roles and GPT-6.1 Terra await a billed eval.
+
+# Evidence for every row: tasks/audits/model_routing_2026_12_29.md.
 ROLE_MODEL_CONFIG: dict[str, list[str]] = {
     # Reasoning-heavy, one call per plan: quality per dollar at the top end.
     # Haiku 5.5 first for planner and researcher: on the 2026-10-23 billed
     # hard-task eval it tied the previous primaries at 3x to 10x lower cost
-    # (tasks/remaining_fix_plan.md); the previous primary is fallback 1. The
-    # coder stays on Sonnet: in multi-step coding runs Haiku went 2/3 (it
-    # rewrote a task's input) against Sonnet's 3/3.
+    # (tasks/remaining_fix_plan.md); the previous primary is fallback 1. Public
+    # scores now disagree, so this awaits a new billed eval.
     "planner": [_HAIKU, _SOL, _KIMI],
     "planner_sub": [_SOL, _DEEPSEEK, _HAIKU],
     # Highest volume: the agentic tool loop.
-    "executor": [_DEEPSEEK, _MINIMAX, _SOL],
+    "executor": [_DEEPSEEK, _MUSE, _SOL],
     # Sol first: billed 2026-10-23 coding eval, 5 tasks pinned per model, Sol
     # 5/5 in 333 s vs Sonnet 4/5 in 1141 s, at ~1/3 the AA cost per task
-    # (tasks/audits/model_routing_2026_10_23.md). Sonnet is fallback 1. Kimi
-    # replaced GLM-5.3: Terminal-Bench 67 vs 42, $3.68 vs $5.01 per task.
+    # (tasks/audits/model_routing_2026_10_23.md). Sonnet is fallback 1. Haiku
+    # is out: 2/3 in multi-step coding runs (it rewrote a task's input).
     "coder": [_SOL, _SONNET, _KIMI, _DEEPSEEK],
     # Haiku 5.5 tied Sol 6/6 on the billed subtle-bug eval at ~1/12 the cost.
-    # Sol (another lab than the Anthropic coder) is fallback 1.
+    # Sol is fallback 1.
     "reviewer": [_HAIKU, _SOL, _KIMI, _OPUS],
-    # Opus ahead of Kimi: v5.0 index 52 vs 46, $3.46 vs $3.68, 50 s vs 83 s.
     "critic": [_SOL, _OPUS, _KIMI],
-    "verifier": [_DEEPSEEK, _MIMO_FLASH, _HAIKU],
-    "researcher": [_HAIKU, _SOL, _DEEPSEEK],
+    "verifier": [_DEEPSEEK, _MUSE, _HAIKU],
+    "researcher": [_HAIKU, _SOL, _KIMI],
     "analyst": [_SOL, _OPUS, _KIMI],
     "dreamer": [_SOL, _DEEPSEEK, _HAIKU],
-    "product_manager": [_MIMO_PRO, _SONNET, _SOL],
-    "designer": [_MIMO_PRO, _SONNET, _DEEPSEEK],
-    "documentation": [_HAIKU, _MIMO_FLASH, _QWEN_FLASH],
-    "summarizer": [_HAIKU, _MIMO_FLASH, _QWEN_FLASH],
-    # DeepSeek first (AA 45, $0.26/task, 14 s) over MiniMax (43, $0.22, 30 s):
-    # tasks/audits/model_routing_2026_10_23.md.
-    "automation": [_DEEPSEEK, _MINIMAX, _MIMO_FLASH],
-    "admin": [_DEEPSEEK, _MINIMAX, _SOL],
-    "subagent": [_LUNA, _MIMO_FLASH, _HAIKU],
-    "vision": [MODEL_VISION_PRIMARY, _HAIKU, "google/gemini-3.8-flash", _MIMO_FLASH],
+    # Knowledge work (AA-Briefcase): Kimi scores highest, DeepSeek close at ~1/10 the cost.
+    "product_manager": [_DEEPSEEK, _KIMI, _SONNET],
+    # Design Arena: DeepSeek level with Sonnet on websites, ahead on web apps.
+    "designer": [_DEEPSEEK, _SONNET, _KIMI],
+    "documentation": [_MUSE, _DEEPSEEK, _HAIKU],
+    "summarizer": [_MUSE, _DEEPSEEK, _HAIKU],
+    "automation": [_DEEPSEEK, _MUSE, _KIMI],
+    "admin": [_DEEPSEEK, _MUSE, _SOL],
+    "subagent": [_MUSE, _DEEPSEEK, _HAIKU],
+    "vision": [MODEL_VISION_PRIMARY, _KIMI, _MUSE, _HAIKU],
 }
 
-_DEFAULT_ROLE_CASCADE: list[str] = [_DEEPSEEK, _MIMO_PRO, _SOL]
+_DEFAULT_ROLE_CASCADE: list[str] = [_DEEPSEEK, _MUSE, _SOL]
 
 # Priced at the top: the ACR bandit explores these less.
-PREMIUM_MODELS: frozenset[str] = frozenset({_SOL, _KIMI, _SONNET, _OPUS})
+PREMIUM_MODELS: frozenset[str] = frozenset({_SOL, _SONNET, _OPUS})
 
 
 def get_model_cascade_for_role(role: str | None) -> list[str]:
     """Return the model cascade (primary, then fallbacks) for an agent role.
 
-    ``None`` or an unknown role gets the default cascade: the three tiers above
-    the budget one.
+    ``None`` or an unknown role gets the default cascade: workhorse, budget, premium.
     """
     cascade = (
         list(ROLE_MODEL_CONFIG[role])
@@ -214,10 +208,10 @@ SUBAGENT_TIER_MODEL: dict[str, str] = {
 # Ids only; the per-task price list that used to sit beside these in
 # core/model_cascade_config.py was a third copy of catalog prices.
 TASK_MODEL_CASCADE: dict[str, list[str]] = {
-    "coding": [_DEEPSEEK, _MINIMAX, _SONNET],
-    # Past the long-context threshold: the best long-context reasoning score
-    # per dollar, with a 1M window.
-    "long_context": [_MIMO_PRO, _DEEPSEEK],
+    "coding": [_DEEPSEEK, _MUSE, _SONNET],
+    # Past the long-context threshold: DeepSeek ties Sol on the long-context
+    # test at a fraction of the price, with a 1M window.
+    "long_context": [_DEEPSEEK, _SOL],
 }
 
 # ========================================================================
@@ -234,7 +228,7 @@ MODEL_DI_SKILLOPT: str = MODEL_CASCADE_TIER4
 # "moonshotai/kimi-k2.6" and "qwen/qwen3.8-max" in two unrelated cascade
 # reorders, so both defaults requested a model their endpoint does not serve.
 # Pinned by tests/unit/test_provider_defaults.py.
-MODEL_FACTORY_OPENAI: str = "gpt-5.4-mini"
+MODEL_FACTORY_OPENAI: str = "gpt-6.1-terra"
 MODEL_FACTORY_ANTHROPIC: str = "claude-sonnet-5.5"
 MODEL_FACTORY_DEEPSEEK: str = MODEL_CASCADE_TIER1
 MODEL_FACTORY_OPENROUTER: str = MODEL_CASCADE_TIER1
@@ -247,20 +241,21 @@ MODEL_DEFAULT_OPENAI: str = MODEL_CASCADE_TIER1
 # ========================================================================
 # Fallback chain
 # ========================================================================
-# Ten models, six labs, cheapest first after the workhorse.
+# Ten models, eight labs, cheapest first after the workhorse.
 MODEL_FALLBACK_OPENROUTER_CHAIN: list[str] = [
     _DEEPSEEK,
-    _MINIMAX,
-    _MIMO_FLASH,
+    _MUSE,
+    "minimax/minimax-m3.1-flash",
+    "xiaomi/mimo-v2.6-flash",
     _HAIKU,
-    _LUNA,
-    _QWEN_FLASH,
-    _MIMO_PRO,
+    "qwen/qwen3.8-flash",
+    _TERRA,
     _KIMI,
     _SOL,
     "deepseek/deepseek-v4-flash",  # previous workhorse, cheapest last resort
 ]
-MODEL_FALLBACK_NON_OPENROUTER: str = MODEL_BUDGET
+# For clients that do not talk to OpenRouter (api.openai.com and the like).
+MODEL_FALLBACK_NON_OPENROUTER: str = "openai/gpt-6-luna"
 
 # ========================================================================
 # CQRS / deprecated
@@ -269,313 +264,76 @@ MODEL_COMMAND_DEFAULT: str = MODEL_BUDGET
 MODEL_DEPRECATED_TOOL_AGENT: str = MODEL_BUDGET
 
 # ========================================================================
-# Image Generation Models (text → image via OpenRouter)
+# Image and video cascades: use case -> models in order
 # ========================================================================
-MODEL_IMAGE_FREE: str = "black-forest-labs/flux.2-klein-4b"
-"""Budget image generation: Flux.2 Klein 4B — cheapest paid, fast, decent quality."""
+# Ranked on the AA text-to-image and text-to-video arenas against price
+# (tasks/audits/model_routing_2026_12_29.md). No test checks these ids against a
+# live list: the generated catalog covers text models only.
+#
+# shortcut: ImageGenTool and VideoGenTool call /chat/completions, where OpenRouter
+# serves only the google/ image id below; the others answer /api/v1/images and
+# /api/v1/videos and are skipped with an HTTP error until the tools call those.
+_NANO_BANANA = "google/gemini-nano-banana-3"
+_MUSE_IMAGE = "meta/muse-image-2"
+_MAI_IMAGE = "microsoft/mai-image-2.7"
+_FLUX_IMAGE = "black-forest-labs/flux-3-1-image"
+_RECRAFT_VECTOR = "recraft/recraft-v4.1-vector"
+# Direct vendor APIs only: skipped without IDEOGRAM_API_KEY / XAI_API_KEY.
+_IDEOGRAM = "ideogram/ideogram-v3-turbo"
+_GROK_IMAGE = "x-ai/grok-imagine-image-quality"
 
-MODEL_IMAGE_FAST: str = "black-forest-labs/flux.2-flex"
-"""Fast image generation: Flux.2 Flex — batch-optimized, fast throughput."""
+_MUSE_VIDEO = "meta/muse-video-2"
+_GROK_VIDEO = "x-ai/grok-imagine-video-1.5"  # xAI direct when XAI_API_KEY is set
 
-MODEL_IMAGE_VECTOR: str = "recraft/recraft-v4.1-pro-vector"
-"""Professional vector/SVG generation: Recraft V4.1 Pro Vector — logos, icons, brand assets."""
-
-MODEL_IMAGE_PHOTOREALISTIC: str = "black-forest-labs/flux.2-pro"
-"""Photorealistic image generation: Flux.2 Pro — highest quality photorealism."""
-
-MODEL_IMAGE_WEBSITE: str = "google/gemini-2.5-flash-image"
-"""DEPRECATED: Gemini 2.5 Flash Image — use google/gemini-3.1-flash-lite for general-purpose vision tasks.
-Website image generation: diagrams, UI mockups, illustrations. Kept for backward compat."""
-
-# ── New image models — added 2026-07-21 ──────────────────────────
-MODEL_IMAGE_KREA_LARGE: str = "krea/krea-2-large"
-"""Krea 2 Large — high-capability image gen, $0.06/img. 2x Krea 2 Medium.
-Raw, textured, photorealistic, expressive artistic styles, motion blur, grain."""
-
-MODEL_IMAGE_KREA_MEDIUM_TURBO: str = "krea/krea-2-medium-turbo"
-"""Krea 2 Medium Turbo — speed-focused distilled image gen, $0.015/img.
-Rapid iteration, graphic design exploration, fast generation priority."""
-
-MODEL_IMAGE_KREA_MEDIUM: str = "krea/krea-2-medium"
-"""Krea 2 Medium — balanced, cost-efficient image gen, $0.03/img.
-Illustration, anime, painting, expressive artistic styles. Stable, consistent."""
-
-MODEL_IMAGE_IDEOGRAM: str = "ideogram/ideogram-v3-turbo"
-"""Ideogram 3.0 Turbo — best text rendering, logos, branding, typography ($0.03/img).
-Direct Ideogram API only (IDEOGRAM_API_KEY): OpenRouter lists no Ideogram models
-as of 2026-09, so ImageGenTool skips ideogram/* in its cascade when that key is
-unset rather than spending an attempt on a guaranteed 404."""
-
-MODEL_IMAGE_QWEN: str = "qwen/qwen-image-3"
-"""Qwen Image 3 — unified image generation and editing, $0.03/img (added 2026-08-05).
-66K context. Precise text rendering down to 10px, enhanced world knowledge."""
-
-MODEL_IMAGE_QWEN_PRO: str = "qwen/qwen-image-3-pro"
-"""Qwen Image 3 Pro — premium tier of Qwen Image 3, $0.04/img (added 2026-08-05).
-66K context. Precise text/detail rendering down to 10px, richer world knowledge."""
-
-
-# Price of one image or video request, USD. Estimates from the model notes above; a model not
+# Price of one image or video request, USD (a video counts as 8 s at 720p). A model not
 # listed costs the default for its kind. Conservative on purpose: these feed the session limit.
 MEDIA_CALL_USD: dict[str, float] = {
-    "krea/krea-2-large": 0.06,
-    "krea/krea-2-medium-turbo": 0.015,
-    "krea/krea-2-medium": 0.03,
-    "ideogram/ideogram-v3-turbo": 0.03,
-    "qwen/qwen-image-3": 0.03,
-    "qwen/qwen-image-3-pro": 0.04,
-    "x-ai/grok-imagine-image-quality": 0.05,
+    _NANO_BANANA: 0.035,
+    _MUSE_IMAGE: 0.01,
+    _MAI_IMAGE: 0.035,
+    _FLUX_IMAGE: 0.03,
+    _RECRAFT_VECTOR: 0.08,
+    "bytedance-seed/seedream-5-5": 0.02,
+    _IDEOGRAM: 0.03,
+    _GROK_IMAGE: 0.05,
+    _MUSE_VIDEO: 0.64,
+    _GROK_VIDEO: 2.00,
+    "alibaba/happywan": 1.60,
+    "bytedance/seedance-2.6": 5.00,
+    "heygen/heygen-video-1": 0.32,
+    "minimax/hailuo-3-max": 1.28,
 }
 MEDIA_CALL_USD_DEFAULT: dict[str, float] = {"image": 0.05, "video": 0.50}
 
-
-def get_image_models() -> list[str]:
-    """Return the canonical list of image generation model IDs."""
-    return [
-        "black-forest-labs/flux.2-pro",
-        "black-forest-labs/flux.2-flex",
-        "black-forest-labs/flux.2-klein-4b",
-        "recraft/recraft-v4.1-pro-vector",
-        "recraft/recraft-v4.1-pro",
-        "google/gemini-2.5-flash-image",
-        "x-ai/grok-imagine-image-quality",
-        "bytedance-seed/seedream-4.5",
-        "microsoft/mai-image-2.5",
-        "ideogram/ideogram-v3-turbo",
-        "qwen/qwen-image-3",
-        "qwen/qwen-image-3-pro",
-    ]
-
-
-# ========================================================================
-# Image Generation Cascade — use-case → primary → fallback → free → SVG
-# ========================================================================
-
 IMAGE_CASCADE: dict[str, list[str]] = {
-    # ── Website hero banners — photorealistic, high impact ──────────
-    "hero": [
-        "x-ai/grok-imagine-image-quality",  # 1st: cheap (~$0.05/img) — direct xAI
-        "black-forest-labs/flux.2-pro",  # 2nd: paid — photorealistic
-        "black-forest-labs/flux.2-max",  # 3rd: paid — max quality
-    ],
-    # ── Logos, brand assets, icons — vector output preferred ────────
-    "logo": [
-        "ideogram/ideogram-v3-turbo",  # 1st: paid — best text/logo rendering
-        "recraft/recraft-v4.1-pro-vector",  # 2nd: paid — professional SVG
-        "recraft/recraft-v4.1-pro",  # 3rd: paid — raster fallback
-    ],
-    # ── Small icons, favicons, UI elements ──────────────────────────
-    "icon": [
-        "krea/krea-2-medium-turbo",  # 1st: $0.015/img — fastest iteration
-        "black-forest-labs/flux.2-klein-4b",  # 2nd: cheapest paid — fast
-        "recraft/recraft-v4.1-pro-vector",  # 3rd: paid — clean vector
-        "black-forest-labs/flux.2-flex",  # 4th: paid — batch-optimized
-    ],
-    # ── Photorealistic — products, people, places ───────────────────
-    "photo": [
-        "x-ai/grok-imagine-image-quality",  # 1st: cheap (~$0.05/img) — direct xAI
-        "black-forest-labs/flux.2-pro",  # 2nd: paid — excellent quality
-        "krea/krea-2-large",  # 3rd: raw, textured photorealism — $0.06/img
-        "black-forest-labs/flux.2-max",  # 5th: paid — max quality
-        "recraft/recraft-v4.1-pro",  # 5th: paid — consistent output
-    ],
-    # ── Diagrams, charts, UI mockups, technical illustrations ───────
-    "diagram": [
-        "krea/krea-2-medium-turbo",  # 1st: $0.015/img — cheap+fast
-        "google/gemini-2.5-flash-image",  # 2nd: cheap — specialized
-        "recraft/recraft-v4.1-pro-vector",  # 3rd: paid — vector output
-    ],
-    # ── Social media, thumbnails — fast, cheap, decent ──────────────
-    "social": [
-        "krea/krea-2-medium-turbo",  # 1st: $0.015/img — cheapest, fastest
-        "krea/krea-2-medium",  # 2nd: balanced artistic
-        "krea/krea-2-medium",  # 3rd: balanced artistic — $0.03/img
-        "black-forest-labs/flux.2-klein-4b",  # 6th: cheapest paid — fast
-        "black-forest-labs/flux.2-flex",  # 6th: batch-optimized
-        "x-ai/grok-imagine-image-quality",  # 6th: cheap (~$0.05/img) — direct xAI
-    ],
-    # ── Text-heavy images — signs, banners with text ────────────────
-    "text": [
-        "ideogram/ideogram-v3-turbo",  # 1st: paid — industry-leading text rendering
-        "recraft/recraft-v4.1-pro-vector",  # 2nd: paid — vector text
-        "bytedance-seed/seedream-4.5",  # 3rd: paid — best text rendering
-        "qwen/qwen-image-3",  # 4th: paid — precise text rendering down to 10px
-    ],
-    # ── Branded / enterprise — safety, consistency ──────────────────
-    "brand": [
-        "ideogram/ideogram-v3-turbo",  # 1st: paid — brand-accurate text + logos
-        "recraft/recraft-v4.1-pro",  # 2nd: paid — consistent output
-        "microsoft/mai-image-2.5",  # 3rd: paid — enterprise safety
-    ],
-    # ── General / catch-all ────────────────────────────────────────
-    "general": [
-        "x-ai/grok-imagine-image-quality",  # 1st: cheap (~$0.05/img) — direct xAI
-        "black-forest-labs/flux.2-pro",  # 2nd: paid — photorealistic
-        "krea/krea-2-large",  # 3rd: raw photorealism — $0.06/img
-        "krea/krea-2-medium",  # 4th: balanced artistic — $0.03/img
-        "black-forest-labs/flux.2-flex",  # 5th: paid — batch-optimized
-        "qwen/qwen-image-3-pro",  # 6th: paid — unified gen+edit, 66K ctx, $0.04/img
-    ],
+    # Photorealistic, high impact
+    "hero": [_NANO_BANANA, _MAI_IMAGE, _FLUX_IMAGE, _GROK_IMAGE],
+    "photo": [_NANO_BANANA, _MAI_IMAGE, _FLUX_IMAGE, _GROK_IMAGE],
+    # Lettering and vector output
+    "logo": [_IDEOGRAM, _RECRAFT_VECTOR, _NANO_BANANA],
+    "icon": [_RECRAFT_VECTOR, _MUSE_IMAGE, _NANO_BANANA],
+    "text": [_IDEOGRAM, _NANO_BANANA, "bytedance-seed/seedream-5-5"],
+    "brand": [_IDEOGRAM, _MAI_IMAGE, _NANO_BANANA],
+    "diagram": [_NANO_BANANA, _MUSE_IMAGE, _RECRAFT_VECTOR],
+    # Volume: cheapest good model first
+    "social": [_MUSE_IMAGE, _NANO_BANANA, _FLUX_IMAGE, _GROK_IMAGE],
+    "general": [_NANO_BANANA, _MUSE_IMAGE, _MAI_IMAGE, _GROK_IMAGE],
 }
-
-
-def get_image_model_for(use_case: str, tier: int = 0, free_only: bool = False) -> str:
-    """Return the best image model for *use_case* at the given cascade tier.
-
-    Args:
-        use_case: One of 'hero', 'logo', 'icon', 'photo', 'diagram',
-                  'social', 'text', 'brand', 'general'.
-        tier: 0 = primary, 1 = first fallback, 2 = second fallback, etc.
-        free_only: Deprecated — all models are now paid. Returns tier 0.
-
-    Returns:
-        Model ID string, or the SVG template fallback marker 'svg:hero',
-        'svg:logo', etc. when no API model is appropriate.
-
-    Raises:
-        KeyError: If *use_case* is not recognized.
-    """
-    cascade = IMAGE_CASCADE.get(use_case, IMAGE_CASCADE["general"])
-    if free_only:
-        # No free models remain; return the cheapest paid option (tier 0)
-        return cascade[0] if cascade else "svg:" + use_case
-    if tier < len(cascade):
-        return cascade[tier]
-    return cascade[-1]  # clamp to last available
-
-
-def describe_image_cascade(use_case: str) -> str:
-    """Return a human-readable description of the cascade for *use_case*."""
-    cascade = IMAGE_CASCADE.get(use_case, IMAGE_CASCADE["general"])
-    labels = ["Primary", "Fallback 1", "Fallback 2", "Fallback 3", "Fallback 4"]
-    lines = [
-        f"  {labels[i] if i < len(labels) else f'Tier {i}'}: {m}" for i, m in enumerate(cascade)
-    ]
-    lines.append(f"  Ultimate: SVG template ({use_case})")
-    return "\n".join(lines)
-
-
-# ========================================================================
-# Video Generation Models (text → video via OpenRouter)
-# ========================================================================
-
-MODEL_VIDEO_XAI: str = "x-ai/grok-imagine-video"
-"""xAI Grok Imagine Video v1 — image-to-video gen. Original version."""
-
-MODEL_VIDEO_XAI_15: str = "x-ai/grok-imagine-video-1.5"
-"""xAI Grok Imagine Video 1.5 — $0.08/sec. Image-to-video with sync
-sound effects, ambience, dialogue. Animates starting image with text prompt."""
-"""xAI Grok Imagine Video — from $0.05/video. Direct xAI API path available."""
-
-MODEL_VIDEO_VEO_FAST: str = "google/veo-3.1-fast"
-"""Google Veo 3.1 Fast — from $0.10/video. Fast inference."""
-
-MODEL_VIDEO_VEO_LITE: str = "google/veo-3.1-lite"
-"""Google Veo 3.1 Lite — from $0.05/video. Budget option."""
-
-MODEL_VIDEO_HAILUO: str = "minimax/hailuo-2.3"
-"""MiniMax Hailuo 2.3 — $0.082/video. Strong cinematic output."""
-
-MODEL_VIDEO_SEEDANCE_2: str = "bytedance/seedance-2.0"
-"""ByteDance Seedance 2.0 — from $0.067/video."""
-
-MODEL_VIDEO_SEEDANCE_2_FAST: str = "bytedance/seedance-2.0-fast"
-"""ByteDance Seedance 2.0 Fast — from $0.054/video."""
-
-MODEL_VIDEO_WAN_27: str = "alibaba/wan-2.7"
-"""Alibaba Wan 2.7 — from $0.10/video. Good general quality."""
-
-MODEL_VIDEO_WAN_26: str = "alibaba/wan-2.6"
-"""Alibaba Wan 2.6 — from $0.04/video. Budget option."""
-
-MODEL_VIDEO_SEEDANCE_15: str = "bytedance/seedance-1-5-pro"
-"""ByteDance Seedance 1.5 Pro — from $0.023/video. Cheapest option."""
-
-MODEL_VIDEO_SORA_2: str = "openai/sora-2-pro"
-"""OpenAI Sora 2 Pro — from $0.30/video. Premium quality."""
-
-MODEL_VIDEO_VEO_31: str = "google/veo-3.1"
-"""Google Veo 3.1 — from $0.40/video. Highest quality."""
-
-
-def get_video_models() -> list[str]:
-    """Return the canonical list of video generation model IDs."""
-    return [
-        "x-ai/grok-imagine-video",
-        "google/veo-3.1-fast",
-        "google/veo-3.1-lite",
-        "minimax/hailuo-2.3",
-        "bytedance/seedance-2.0",
-        "bytedance/seedance-2.0-fast",
-        "alibaba/wan-2.7",
-        "alibaba/wan-2.6",
-        "bytedance/seedance-1-5-pro",
-        "openai/sora-2-pro",
-        "google/veo-3.1",
-    ]
-
-
-# ========================================================================
-# Video Generation Cascade — use case → primary → fallback → placeholder
-# ========================================================================
 
 VIDEO_CASCADE: dict[str, list[str]] = {
-    # ── Short / social clips — fast, cheap, decent ──────────────
-    "short": [
-        "bytedance/seedance-2.0-fast",  # 1st: fast + cheap
-        "bytedance/seedance-2.0",  # 2nd: better quality
-    ],
-    # ── Cinematic / narrative — quality first ───────────────────
-    "cinematic": [
-        "openai/sora-2-pro",  # 1st: premium
-        "google/veo-3.1",  # 2nd: highest quality Google
-        "minimax/hailuo-2.3",  # 3rd: strong cinematic
-    ],
-    # ── Product demos / marketing ───────────────────────────────
-    "product": [
-        "alibaba/wan-2.7",  # 1st: good general
-        "google/veo-3.1-fast",  # 3rd: fast
-    ],
-    # ── Brand / enterprise — safety, consistency ────────────────
-    "brand": [
-        "x-ai/grok-imagine-video-1.5",  # 1st: direct xAI — v1.5 with audio
-        "x-ai/grok-imagine-video",  # 2nd: direct xAI — v1 fallback
-        "google/veo-3.1",  # 3rd: professional
-    ],
-    # ── General / catch-all — free → cheap → best ──────────────
-    "general": [
-        "x-ai/grok-imagine-video-1.5",  # 1st: direct xAI — v1.5 with audio
-        "x-ai/grok-imagine-video",  # 2nd: direct xAI — v1 fallback
-        "alibaba/wan-2.6",  # 4th: budget
-        "google/veo-3.1-lite",  # 5th: lite
-    ],
+    "short": [_MUSE_VIDEO, "heygen/heygen-video-1"],
+    "cinematic": [_MUSE_VIDEO, "alibaba/happywan", "bytedance/seedance-2.6"],
+    "product": [_MUSE_VIDEO, "alibaba/happywan"],
+    "brand": [_MUSE_VIDEO, _GROK_VIDEO],
+    "general": [_MUSE_VIDEO, "minimax/hailuo-3-max", _GROK_VIDEO],
 }
-
-
-def get_video_model_for(use_case: str, tier: int = 0) -> str:
-    """Return the best video model for *use_case* at the given cascade tier.
-
-    Args:
-        use_case: One of 'short', 'cinematic', 'product', 'brand', 'general'.
-        tier: 0 = primary, 1 = first fallback, 2 = second fallback, etc.
-
-    Returns:
-        Model ID string.
-
-    Raises:
-        KeyError: If *use_case* is not recognized.
-    """
-    cascade = VIDEO_CASCADE.get(use_case, VIDEO_CASCADE["general"])
-    if tier < len(cascade):
-        return cascade[tier]
-    return cascade[-1]  # clamp to last available
 
 
 # ========================================================================
 # Mixture-of-Agents
 # ========================================================================
 # Reference models from four labs; the first is also the default aggregator.
-MODEL_MOA_REFERENCE: list[str] = [_MIMO_PRO, _DEEPSEEK, _MINIMAX, _HAIKU]
+MODEL_MOA_REFERENCE: list[str] = [_TERRA, _DEEPSEEK, _MUSE, _HAIKU]
 
 
 # ═══════════════════════════════════════════════════════════════════════
