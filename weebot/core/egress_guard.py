@@ -413,7 +413,9 @@ _HOST_VERBS: dict[str, _Verb] = {
     ),
 }
 # A command that runs the command after it.
-_WRAPPERS = frozenset("sudo env timeout nohup time command exec nice xargs".split())
+_WRAPPERS = frozenset({
+    "sudo", "env", "timeout", "nohup", "time", "command", "exec", "nice", "xargs",
+})
 _ASSIGNMENT_RE = re.compile(r"^\w+=")
 _REDIRECT_RE = re.compile(r"^\d?(?:>>?|<)(?P<target>.*)$")
 _REROUTING_SETTING_RE = re.compile(r"proxy|hostname|include|command|input|config|base", re.I)
