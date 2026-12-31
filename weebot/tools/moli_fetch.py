@@ -23,6 +23,7 @@ import re
 import shutil
 from pathlib import Path
 from typing import Any, ClassVar
+from weebot.core.process_lifecycle import communicate_or_kill
 from weebot.domain.models.output_trust import OutputTrust
 
 from pydantic import PrivateAttr
@@ -134,14 +135,14 @@ class MoliFetchTool(BaseTool):
             url,
         )
         proc = await asyncio.create_subprocess_exec(
-            *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            *argv,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
         )
         try:
-            out, err = await asyncio.wait_for(
-                proc.communicate(), timeout=timeout_ms / 1000 + _KILL_SLACK_S
-            )
+            out, err = await communicate_or_kill(proc, timeout_ms / 1000 + _KILL_SLACK_S)
         except TimeoutError:
-            proc.kill()
             logger.warning("moli_fetch timed out on %s", url)
             return ToolResult(output="", error=f"moli_fetch timed out after {timeout_ms} ms")
 

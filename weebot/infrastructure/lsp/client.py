@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
+from weebot.core.process_lifecycle import kill_tree_and_wait
 from weebot.domain.models.diagnostic import Diagnostic
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ class LspClient:
             stderr=asyncio.subprocess.DEVNULL,
             cwd=self._root,
             env=self._env,
+            start_new_session=True,
         )
         self._reader = asyncio.create_task(self._read_loop())
         capabilities = {
@@ -110,8 +112,7 @@ class LspClient:
             except (TimeoutError, OSError, RuntimeError) as exc:
                 logger.debug("LSP shutdown failed (%s); killing %s", exc, self._argv[0])
             if proc.returncode is None:
-                proc.kill()
-            await proc.wait()
+                await kill_tree_and_wait(proc)
         if self._reader is not None:
             self._reader.cancel()
 

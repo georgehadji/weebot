@@ -13,8 +13,11 @@ One rule written twice drifts; one rule written once and imported does not.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import os
+import signal
 import subprocess
 
 logger = logging.getLogger(__name__)
@@ -81,26 +84,56 @@ def reap_process(
     return proc.returncode
 
 
-def kill_process_tree(proc: subprocess.Popen) -> None:
-    """Kill *proc* and every descendant it spawned.
+def kill_process_tree(proc: subprocess.Popen | asyncio.subprocess.Process) -> None:
+    """Kill *proc* and every descendant it spawned. Blocks for up to a few seconds on Windows.
 
     ``proc.kill()`` alone only terminates the direct child (e.g. latexmk);
     grandchildren (xelatex, biber, pygmentize) survive, keep the stdout/stderr
     pipes open, and a post-kill ``communicate()`` blocks forever waiting for
     EOF on a pipe an orphan still holds.
 
-    Requires the child to have been started in its own process group
-    (``start_new_session=True`` or ``preexec_fn=os.setsid``) on POSIX;
-    otherwise ``getpgid`` returns the *caller's* group and the signal would
-    come home.
+    Start the child with ``start_new_session=True`` (Windows ignores it). On POSIX the
+    descendants are found by that session's process group, whose id is the child's PID;
+    without it there is no such group, and only the child itself is killed.
     """
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
-        return
+        if proc.returncode is not None:
+            return  # the PID may belong to another program by now
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                timeout=DEFAULT_REAP_TIMEOUT_S,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logger.warning("taskkill failed for %s; its children may live on: %s", proc.pid, exc)
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError) as exc:
+            logger.debug("No process group to kill for %s: %s", proc.pid, exc)
+    if proc.returncode is None:
+        with contextlib.suppress(OSError):  # it is already gone
+            proc.kill()
 
-    import signal
 
+async def communicate_or_kill(
+    proc: asyncio.subprocess.Process, timeout: float, stdin: bytes | None = None
+) -> tuple[bytes, bytes]:
+    """``proc.communicate()``, ending *proc* and its descendants on a timeout or a cancel.
+
+    Raises ``TimeoutError`` or ``CancelledError`` as ``asyncio.wait_for`` does.
+    """
     try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+        return await asyncio.wait_for(proc.communicate(stdin), timeout=timeout)
+    except (TimeoutError, asyncio.CancelledError):
+        await kill_tree_and_wait(proc)
+        raise
+
+
+async def kill_tree_and_wait(proc: asyncio.subprocess.Process) -> None:
+    """``kill_process_tree`` off the event loop, then collect the exit status."""
+    await asyncio.to_thread(kill_process_tree, proc)
+    # Bounded: a detached descendant can still hold the pipes open.
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(proc.wait(), timeout=DEFAULT_REAP_TIMEOUT_S)

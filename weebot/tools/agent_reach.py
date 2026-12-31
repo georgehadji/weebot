@@ -31,6 +31,7 @@ import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar
+from weebot.core.process_lifecycle import communicate_or_kill
 from weebot.domain.models.output_trust import OutputTrust
 
 from pydantic import PrivateAttr
@@ -299,11 +300,11 @@ class AgentReachTool(BaseTool):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=_child_env(),
+            start_new_session=True,
         )
         try:
-            out, err = await asyncio.wait_for(proc.communicate(), timeout=_TIMEOUT_S)
+            out, err = await communicate_or_kill(proc, _TIMEOUT_S)
         except TimeoutError:
-            proc.kill()
             logger.warning("agent_reach timed out: %s", argv[0])
             return ToolResult(output="", error=f"agent_reach timed out after {_TIMEOUT_S}s")
         text = out.decode("utf-8", errors="replace")
