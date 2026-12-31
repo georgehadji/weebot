@@ -46,6 +46,9 @@ async def _run(session: str, steps: int, paths: tuple[str, ...], show_diff: bool
         f"Restored {len(report.restored)} file(s), removed {len(report.removed)} "
         f"to checkpoint {ref.id} ({ref.created_at:%H:%M:%S})."
     )
+    if report.untouched:
+        # Not console.print: a file name may hold `[x]`.
+        click.echo(f"Left as they are (no saved copy, or a folder): {', '.join(report.untouched)}")
     if report.undo_ref is not None:
         console.print(f"Undo with: rollback 1 --session {session}")
 
