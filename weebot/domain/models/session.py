@@ -11,7 +11,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from .plan import Plan
-from .event import AgentEvent
+from .event import AgentEvent, PlanEvent, StepEvent
 from .pending_gate import PLAN_APPROVAL, pending_gate, with_gate, without_gate
 from weebot.domain.services.session_memory import SessionMemory
 
@@ -386,6 +386,21 @@ class Session(BaseModel):
             new_session._memory_index.index_event(i, event)
         return new_session
 
+    def rewound_to(self, events: list[AgentEvent]) -> Session:
+        """The session cut back to *events*, the first part of its history (H21).
+
+        The question it waited on may be gone, and a later "yes" must not approve that call.
+        """
+        dropped = self.events[len(events) :]
+        extra = without_gate(self.context.extra)
+        extra.pop("_tool_approval_pending", None)
+        update: dict[str, Any] = {"context": self.context.model_copy(update={"extra": extra})}
+        if any(isinstance(e, (PlanEvent, StepEvent)) for e in dropped):
+            # The next message is a task again, not a chat turn or an answer. No transition
+            # leads here from COMPLETED: it is a new history.
+            update["status"] = SessionStatus.CANCELLED
+        return self.model_copy(update=update).replace_events(events)
+
     def set_status(self, status: SessionStatus) -> Session:
         if status is not self.status and status not in _TRANSITIONS[self.status]:
             _illegal_transition(self.id, self.status, status)
@@ -398,7 +413,6 @@ class Session(BaseModel):
         # Fallback scan for safety / backwards compatibility.
         # Also reconciles step statuses from StepEvents that occurred
         # after the last PlanEvent.
-        from .event import PlanEvent, StepEvent
         from .plan import STEP_EVENT_STATUS, Plan
 
         last_plan = None
