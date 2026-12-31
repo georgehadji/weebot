@@ -69,6 +69,12 @@ class ShellWord:
         )
 
 
+def is_network_share(text: str) -> bool:
+    """`\\\\host\\share`, in any mix of slashes: Windows contacts the host to look at the path."""
+    bare = text.strip("'\"")
+    return len(bare) > 2 and bare[0] in "\\/" and bare[1] in "\\/"
+
+
 def parse_word(text: str) -> ShellWord:
     """Parse, do not validate: the flags are read once here, not re-derived by each caller."""
     bare = text.strip("'\"")
@@ -79,7 +85,7 @@ def parse_word(text: str) -> ShellWord:
         has_variable="$" in text or "~" in text,
         has_wildcard=any(c in directories for c in "*?[]") or any(c in leaf for c in "[]"),
         is_list="," in text or ";" in text,
-        is_unc=bare.startswith(("\\\\", "//")),
+        is_unc=is_network_share(text),
     )
 
 
