@@ -254,10 +254,12 @@ class ExecutingState(FlowState):
         # The step's own output, carried on the step for the gates and the audit below.
         step = step.model_copy(update={"result": run.result_text or None})
 
-        if run.hitl_paused:
+        auto = _is_auto_mode(context) and not run.human_floor
+        # In AUTO a failed step that also asks for help is a failure: nobody will answer.
+        if run.hitl_paused and not (auto and run.execution_failed):
             logger.info("Step %s paused for human input after %.1fs", step.id, run.elapsed_s)
             await post_task_hooks(context, step, run)
-            if _is_auto_mode(context) and not run.human_floor:
+            if auto:
                 # AUTO promises no human pauses (an approval floor is the exception), so
                 # the step must not be left WAITING for an answer nobody will type.
                 # Complete it so the plan progresses; the unanswered question stays in the

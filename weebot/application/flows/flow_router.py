@@ -131,11 +131,15 @@ def _answer_user_gate(
     if gate == TOOL_APPROVAL:
         # ADR-013: "yes" becomes a single-use grant for the exact call the step paused on,
         # which the re-run step then consumes; "always" also allowlists a first-time egress host.
+        from weebot.application.services.session_cost import BUDGET_TOOL_NAME
         from weebot.application.services.tool_approval import record_flow_reply
 
         pending = session.context.get("_tool_approval_pending") or {}
         approved = record_flow_reply(session.id, pending, prompt, approve_tokens=_APPROVE_TOKENS)
         extra_out["_tool_approval_pending"] = None
+        extra_out["_budget_refused"] = (
+            not approved and pending.get("tool_name") == BUDGET_TOOL_NAME
+        )
     if approved:
         logger.info("User approved the %s gate — resuming execution", gate)
         # Clear the marker and fall through to the ordinary resume logic rather than returning

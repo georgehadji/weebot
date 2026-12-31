@@ -105,7 +105,7 @@ async def test_incremental_indexing_still_only_indexes_new_events(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_search_returns_one_hit_per_event_after_a_restart(tmp_path):
+async def test_search_returns_a_session_once_after_a_restart(tmp_path):
     """The user-visible consequence, stated in the tool's own terms."""
     db = str(tmp_path / "s.db")
     session = _session(4)
@@ -116,7 +116,8 @@ async def test_search_returns_one_hit_per_event_after_a_restart(tmp_path):
             hits = await repo.search_sessions("event", limit=50)
         finally:
             await repo.close()
-    assert len(hits) == 4, f"one hit per event expected, got {len(hits)} after {repo_n + 1} restarts"
+    assert await _fts_rows(db, "s1") == 4, "a restart must not index the events again"
+    assert [h["session_id"] for h in hits] == ["s1"], "one hit per session, however many events"
 
 
 @pytest.mark.asyncio

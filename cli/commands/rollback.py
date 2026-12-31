@@ -38,7 +38,8 @@ async def _run(session: str, steps: int, paths: tuple[str, ...], show_diff: bool
         raise click.ClickException(f"only {len(refs)} checkpoint(s) exist for {session!r}")
     ref = refs[steps - 1]
     if show_diff:
-        console.print(await port.diff(ref, paths=paths) or "(no changes)")
+        # Not console.print: it reads `[x]` in the code as markup and drops it.
+        click.echo(await port.diff(ref, paths=paths) or "(no changes)")
         return
     report = await port.restore(ref, paths=paths)
     console.print(

@@ -23,6 +23,8 @@ class CheckpointRef(BaseModel):
     created_at: datetime
     file_count: int = Field(ge=0)
     reason: str = ""
+    # Files git could not read (locked by another program): not saved, so never restored.
+    skipped: tuple[str, ...] = ()
 
 
 class RestoreReport(BaseModel):

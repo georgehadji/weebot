@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import uuid
 from typing import Any
 from collections.abc import AsyncGenerator
 from collections import deque
@@ -25,6 +26,7 @@ from weebot.application.services.verification_evidence import (
     CODE_WRITTEN,
     VERIFICATION_RAN,
     classify_verification_command,
+    hides_exit_code,
     is_source_file,
 )
 from weebot.application.services.tool_call_repair import repair_json_string
@@ -203,11 +205,15 @@ class ToolExecutor:
         self._step_description: str = ""
         self._tools = tools
         self._hooks = hooks
-        self._conversation_buffer = conversation_buffer or deque(maxlen=15)
+        # `is None`, not `or`: the shared buffer is still empty here, and an empty one is falsy.
+        self._conversation_buffer = (
+            deque(maxlen=15) if conversation_buffer is None else conversation_buffer
+        )
         self._system_prompt = system_prompt
         self._llm = llm
         self._model = model
         self._current_step_id: str = ""
+        self._current_turn_id: str = ""
         self._current_session_id: str = ""
         self._egress_guard = egress_guard
         self._egress_guard_resolved: bool = egress_guard is not None
@@ -236,6 +242,8 @@ class ToolExecutor:
     def set_step_context(self, step_id: str, session_id: str, step_description: str = "") -> None:
         """Update the current step/session context (called at step start)."""
         self._current_step_id = step_id
+        # Step ids are positional, so every plan of a session has a "step-1".
+        self._current_turn_id = f"{step_id}@{uuid.uuid4().hex[:8]}"
         self._current_session_id = session_id
         self._step_description = step_description
         self._current_step_scope = step_scope(step_description)
@@ -678,12 +686,14 @@ class ToolExecutor:
                     self._persist_flag(CODE_WRITTEN, path=path)
         elif name in ("bash", "powershell"):
             verification = classify_verification_command(str(args.get("command", "")))
-            if verification:
+            failed = getattr(result, "is_error", False)
+            # A success that came from `| tail` or `|| true` says nothing about the check.
+            if verification and (failed or not hides_exit_code(str(args.get("command", "")))):
                 self._persist_flag(
                     VERIFICATION_RAN,
                     verification=verification,
                     command=str(args.get("command", ""))[:200],
-                    ok=not getattr(result, "is_error", False),
+                    ok=not failed,
                 )
         if must_taint(trust_of(tool_obj), getattr(result, "is_error", False)) and not (
             local_page or own_file

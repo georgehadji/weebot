@@ -129,5 +129,8 @@ class ChatFlow(BaseFlow):
 
         from weebot.domain.models.event import DoneEvent
 
-        yield DoneEvent()
+        if not self._done:  # a DoneEvent from the state was already published in the loop
+            done = DoneEvent()
+            await self._emit(done)
+            yield done
         self._done = True

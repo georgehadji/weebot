@@ -171,12 +171,12 @@ class AgentRunner:
             )
             session = session.model_copy(
                 update={"context": session.context.model_copy(update={"last_prompt": prompt})}
-            )
+            ).add_user_message(prompt)
             await self._state_repo.save_session(session)
         else:
             session = session.model_copy(
                 update={"context": session.context.model_copy(update={"last_prompt": prompt})}
-            )
+            ).add_user_message(prompt)
 
         # Start behavior tracking for this session
         from weebot.core.behavior_integration import start_session_tracking_async

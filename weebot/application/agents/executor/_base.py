@@ -545,6 +545,9 @@ class ExecutorAgent:
             for event in turn.events:
                 yield event
             if turn.stop:
+                # The reason the model could not answer; without it the step reads as completed.
+                errors = [e.error for e in turn.events if isinstance(e, ErrorEvent)]
+                loop_error = errors[-1] if errors else loop_error
                 break
 
             if turn.thought:
@@ -614,6 +617,10 @@ class ExecutorAgent:
 
         if primed.span is not None:
             primed.span.end()
+
+    def summarize(self) -> AsyncGenerator[AgentEvent, None]:
+        """A final summary of this executor's conversation, for the SUMMARIZING state."""
+        return self._tool_executor.summarize()
 
     async def _summarize_on_budget_cap(self, step: Step) -> str:
         """One last call asking for what the agent found, with tools withheld."""

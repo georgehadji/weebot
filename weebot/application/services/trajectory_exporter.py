@@ -24,6 +24,9 @@ logger = logging.getLogger(__name__)
 __all__ = ["TrajectoryExporter"]
 
 
+KEEP_HEAD, KEEP_TAIL = 3, 6  # events a compressed export keeps word for word
+
+
 class TrajectoryExporter:
     """Export session event trajectories from SQLite to JSONL files.
 
@@ -132,20 +135,15 @@ class TrajectoryExporter:
     ) -> list[Any]:
         """Drop middle events to fit within *budget_tokens* while preserving type fidelity.
 
-        Uses the same head/tail protection as ConversationCompressor (KEEP_HEAD=3,
-        KEEP_TAIL=6) but operates directly on AgentEvents rather than converting
-        them to message dicts. This preserves the event-type discriminators
-        (ToolEvent, StepEvent, etc.) that are critical for fine-tuning datasets.
+        Keeps the first KEEP_HEAD and the last KEEP_TAIL events. It operates directly on
+        AgentEvents rather than converting them to message dicts. This preserves the event-type
+        discriminators (ToolEvent, StepEvent, etc.) that are critical for fine-tuning datasets.
 
         The dropped middle events are replaced by a single synthetic MessageEvent
         whose content is a human-readable summary produced by ConversationCompressor.
         Head and tail events are emitted verbatim.
         """
-        from weebot.application.services.conversation_compressor import (
-            ConversationCompressor,
-            KEEP_HEAD,
-            KEEP_TAIL,
-        )
+        from weebot.application.services.conversation_compressor import ConversationCompressor
         from weebot.domain.models.event import MessageEvent
 
         chars_per_token = 4
@@ -165,7 +163,7 @@ class TrajectoryExporter:
         # Summarize the middle section as plain text
         messages = [{"role": "assistant", "content": str(e)} for e in middle]
         compressor = ConversationCompressor(llm=llm)
-        summary = await compressor._summarize(messages)
+        summary = await compressor.summarize(messages)
         if not summary:
             # Same contract as ConversationCompressor.compress(): no summary
             # means no compression, not a summary event standing in for events

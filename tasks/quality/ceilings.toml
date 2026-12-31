@@ -170,8 +170,10 @@ bandit_b110 = 47
 # the code, not the tool.
 # 28 -> 27 with W3.6: layer 2 of tools/bash_security.py built an `operators`
 # set it never read (ruff 0.17.1 both before and after).
+# 19 -> 18 with the December 2026 defect hunt: `cron schedule` built a trigger it never
+# read (ruff 0.17.7 both before and after).
 # Measured by: scripts/lint_unused_locals.py
-unused_locals = 19
+unused_locals = 18
 
 # Bare `json.loads` / `json.load` under weebot/application/agents/.
 # CLAUDE.md rule 2 mandates Pydantic-validated structured output; the
@@ -407,7 +409,8 @@ functions_over_nesting_6 = 2
 # 607 -> 589 with D4 slice 10 deletions.
 # 587 -> 586 with the AUTO execution-mode branch: one violation removed.
 # 575 -> 573 with the compression pipeline (H9): token_budget_monitor.py removed.
-ruff_violations = 573
+# 573 -> 572 with the December 2026 defect hunt (the unused `trigger` above).
+ruff_violations = 572
 
 # Container bindings registered under a string literal (untyped at every use).
 # 45 when added; llm_pool and session_cost_meter moved to Key[T] constants in

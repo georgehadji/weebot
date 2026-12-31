@@ -106,7 +106,7 @@ def improve_propose(target_file: str, goal: str) -> None:
         return patch
 
     patch = asyncio.run(_run())
-    console.print(patch.diff or "(no diff)")
+    click.echo(patch.diff or "(no diff)")  # as in `show`
     console.print(
         f"Held as pending: {patch.id} (validation {patch.validation_score:.2f}). "
         f"Apply with: improve apply {patch.id}"
@@ -130,7 +130,8 @@ def improve_list() -> None:
 @click.argument("patch_id")
 def improve_show(patch_id: str) -> None:
     """Print a patch's diff."""
-    console.print(asyncio.run(_load(patch_id)).diff or "(no diff)")
+    # Not console.print: it reads `[x]` in the code as markup and drops it.
+    click.echo(asyncio.run(_load(patch_id)).diff or "(no diff)")
 
 
 @improve.command("apply")

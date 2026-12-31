@@ -46,8 +46,9 @@ def command_pattern(command: str) -> str | None:
         return None
     if not words:
         return None
-    program = re.split(r"[\\/]", words[0])[-1].lower().removesuffix(".exe")
-    if not _WORD.match(program):
+    # The path stays in the pattern: a yes to `git push` must not cover `Output/x/git push`.
+    program = words[0].lower().removesuffix(".exe")
+    if not _WORD.match(re.split(r"[\\/]", program)[-1]):
         return None
     rest = words[1:]
     sub = rest[0] if rest and not rest[0].startswith("-") else None
@@ -55,7 +56,7 @@ def command_pattern(command: str) -> str | None:
         return None
     if sub is None and any(not w.startswith("-") for w in rest):
         return None  # `python -m pytest`: a flag's value could be anything, so no pattern
-    flags = sorted({w.split("=", 1)[0].lower() for w in rest if w.startswith("-")})
+    flags = sorted({w.split("=", 1)[0] for w in rest if w.startswith("-")})
     return " ".join([program, *([sub] if sub else []), *flags])
 
 

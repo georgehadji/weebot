@@ -173,15 +173,21 @@ async def search_sessions(
     from weebot.application.services.session_search_service import SessionSearchService
 
     svc = SessionSearchService(state_repo=state_repo)
-    results = []
-    # Matches came from every user's sessions (F58): keep the caller's only.
-    for r in await svc.search(q, limit=limit):
-        session = await state_repo.load_session(r.session_id)
-        try:
-            await verify_session_ownership(http_request, session.user_id if session else None)
-        except HTTPException:
-            continue
-        results.append(r)
+    # Matches came from every user's sessions (F58): keep the caller's only. When others took
+    # places on a full page, look again further down.
+    for cap in dict.fromkeys((limit, 100)):
+        found = await svc.search(q, limit=cap)
+        results = []
+        for r in found:
+            session = await state_repo.load_session(r.session_id)
+            try:
+                await verify_session_ownership(http_request, session.user_id if session else None)
+            except HTTPException:
+                continue
+            results.append(r)
+        if len(results) >= limit or len(found) < cap:
+            break
+    results = results[:limit]
     return {"query": q, "count": len(results), "results": [r.__dict__ for r in results]}
 
 
@@ -409,7 +415,7 @@ async def run_session(
                 steering=steering,
                 execution_mode=opts.execution_mode,
             )
-            session = await task_runner.start_session(session, factory)
+            session = await task_runner.start_session(session.add_user_message(prompt), factory)
         except Exception:
             await tools.teardown()
             raise

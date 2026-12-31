@@ -19,6 +19,15 @@ from weebot.infrastructure.security.security_validators import PathValidator, Va
 # Tool-level overrides (e.g., for tests) use set_config(ToolConfig).
 
 
+def _newline_of(path: Path) -> str | None:
+    """The line ending *path* uses, so an edit keeps it; None (platform default) without one."""
+    if not path.exists():
+        return None
+    with path.open("rb") as handle:
+        first = handle.readline()
+    return "\r\n" if first.endswith(b"\r\n") else "\n" if first.endswith(b"\n") else None
+
+
 class StrReplaceEditorTool(BaseTool):
 
     output_trust: ClassVar[OutputTrust] = OutputTrust.EXTERNAL
@@ -228,7 +237,7 @@ class StrReplaceEditorTool(BaseTool):
         # Write content to a temp file, then move it atomically
         tmp = path.with_suffix(path.suffix + ".tmp")
         try:
-            tmp.write_text(content, encoding="utf-8")
+            tmp.write_text(content, encoding="utf-8", newline=_newline_of(path))
             tmp.replace(path)
             size = path.stat().st_size
             lines = content.count("\n") + 1
@@ -334,7 +343,7 @@ class StrReplaceEditorTool(BaseTool):
     def _save_edit(self, path: Path, text: str, output: str) -> ToolResult:
         try:
             temp_path = path.with_suffix(path.suffix + ".tmp")
-            temp_path.write_text(text, encoding="utf-8")
+            temp_path.write_text(text, encoding="utf-8", newline=_newline_of(path))
             temp_path.replace(path)  # Atomic on same filesystem
         except PermissionError:
             return ToolResult(output="", error=f"Permission denied writing file: {path}")
@@ -391,6 +400,8 @@ class StrReplaceEditorTool(BaseTool):
         if refusal:
             return refusal
         lines = content.splitlines(keepends=True)
+        if lines and insert_line >= len(lines) and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"  # else the new text joins the file's last line
         new_lines = new_str.splitlines(keepends=True)
         new_lines = [ln if ln.endswith("\n") else ln + "\n" for ln in new_lines]
         lines[insert_line:insert_line] = new_lines

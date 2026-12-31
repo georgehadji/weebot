@@ -10,6 +10,14 @@ import os
 # test module imports browser_use, so this runs at conftest import time.
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "false")
 
+# ~/.weebot holds the developer's real jobs, trust score and ledger, and many defaults point
+# there (`Path.home() / ".weebot"`), some fixed at import. Without this a test run added a
+# "Test Job" to the real jobs.db every time. Set before any weebot module is imported.
+import tempfile
+
+_TEST_HOME = tempfile.mkdtemp(prefix="weebot-test-home-")
+os.environ["HOME"] = os.environ["USERPROFILE"] = _TEST_HOME
+
 # A library's load_dotenv() must not copy the repo's .env into the test run:
 # browser_use/agent/service.py calls it at import, and every later test then saw the
 # developer's real settings (WEEBOT_FREE_ROLES gave test_w61 a free-tier coder model).
