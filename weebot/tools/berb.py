@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pydantic import PrivateAttr
 
+from weebot.core.process_lifecycle import communicate_or_kill
 from weebot.tools.base import BaseTool, ToolResult
 from weebot.config.tool_config import ToolConfig, require_setting, resolve_setting
 
@@ -106,12 +107,9 @@ class BerbTool(BaseTool):
                     cwd=cwd,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
+                    start_new_session=True,
                 )
-                try:
-                    stdout, stderr = await process.communicate()
-                finally:
-                    if process.returncode is None:  # cancelled: do not leave it running
-                        process.kill()
+                stdout, stderr = await communicate_or_kill(process, self.default_timeout_seconds)
 
                 if process.returncode != 0:
                     err_msg = (

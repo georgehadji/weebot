@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import shutil
 from pathlib import Path
 
 from weebot.config.secret_accessor import SecretAccessor
 from weebot.core.child_env import build_child_env
-from weebot.core.process_lifecycle import kill_process_tree
+from weebot.core.process_lifecycle import kill_tree_and_wait
 from weebot.infrastructure.adapters.platform_encoding import safe_decode
 from weebot.application.ports.sandbox_port import (
     SandboxCapability,
@@ -172,7 +171,7 @@ class WSL2Sandbox(SandboxPort):
                 logger.debug("wsl command did not finish; killing its process tree")
                 # shortcut: kills the Windows side only and relies on WSL ending the Linux
                 # processes with it; run them under Linux `timeout` if any are seen to survive.
-                await self._kill(proc)
+                await kill_tree_and_wait(proc)
                 raise
 
         except TimeoutError:
@@ -207,18 +206,6 @@ class WSL2Sandbox(SandboxPort):
             elapsed_ms=elapsed_ms,
             sandbox_type=self.sandbox_type,
         )
-
-    @staticmethod
-    async def _kill(proc: asyncio.subprocess.Process) -> None:
-        try:
-            await asyncio.to_thread(kill_process_tree, proc)
-        except Exception as exc:
-            logger.warning("could not kill the wsl process tree: %r", exc)
-        with contextlib.suppress(OSError):  # it already ended
-            proc.kill()
-        # Bounded: a detached descendant can still hold the pipes open.
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(proc.wait(), timeout=5)
 
     async def execute_shell(
         self,

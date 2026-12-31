@@ -156,7 +156,7 @@ class _Proc:
     def __init__(self, out: bytes = b"ok", err: bytes = b""):
         self.returncode, self._out, self._err = 0, out, err
 
-    async def communicate(self):
+    async def communicate(self, stdin=None):
         return self._out, self._err
 
 
@@ -274,8 +274,11 @@ class _Hanging:
     returncode = None
     killed = False
 
-    async def communicate(self):
+    async def communicate(self, stdin=None):
         await asyncio.sleep(60)
+
+    async def wait(self):
+        return 0
 
     def kill(self):
         self.killed = True
@@ -288,8 +291,12 @@ class _Hanging:
         (ScraperTool, {"url": "https://example.invalid"}, {"scraper_dir": "."}),
     ],
 )
-async def test_a_cancelled_run_kills_its_child(tool_class, kwargs, config):
+async def test_a_cancelled_run_kills_its_child(tool_class, kwargs, config, monkeypatch):
     from weebot.config.tool_config import ToolConfig
+
+    monkeypatch.setattr(
+        "weebot.core.process_lifecycle.kill_process_tree", lambda proc: proc.kill()
+    )
 
     tool = tool_class()
     tool.set_config(ToolConfig(**config))

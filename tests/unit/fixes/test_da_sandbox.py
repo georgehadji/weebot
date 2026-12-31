@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from weebot.application.ports.sandbox_port import SandboxConfig
-from weebot.infrastructure.sandbox import wsl2
+from weebot.core import process_lifecycle
 from weebot.infrastructure.sandbox.docker_linux import DockerLinuxSandbox
 from weebot.infrastructure.sandbox.native_windows import NativeWindowsSandbox
 from weebot.infrastructure.sandbox.wsl2 import WSL2Sandbox
@@ -57,7 +57,9 @@ def _mocked(monkeypatch, backend):
         monkeypatch.setattr(cls, "_resolve_image", image)
         monkeypatch.setattr(cls, "_egress_hosts", lambda self: None)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
-    monkeypatch.setattr(wsl2, "kill_process_tree", lambda proc: proc.kill_tree())
+    monkeypatch.setattr(
+        process_lifecycle, "kill_process_tree", lambda proc: (proc.kill_tree(), proc.kill())
+    )
     return cls(SandboxConfig()), spawned
 
 
