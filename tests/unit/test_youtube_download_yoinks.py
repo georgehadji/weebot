@@ -22,7 +22,7 @@ class _Proc:
         self._out, self._err, self.returncode, self._hang = stdout, stderr, code, hang
         self.killed = False
 
-    async def communicate(self):
+    async def communicate(self, stdin=None):
         if self._hang:
             await asyncio.sleep(5)
         return self._out, self._err
@@ -176,6 +176,8 @@ async def test_success_with_no_reported_file_is_an_error(tool, monkeypatch):
 
 async def test_a_hung_download_is_killed_after_the_timeout(tool, monkeypatch):
     monkeypatch.setattr(mod, "_DOWNLOAD_TIMEOUT_SEC", 0.05)
+    # The fake has no PID to look a process tree up by.
+    monkeypatch.setattr("weebot.core.process_lifecycle.kill_process_tree", lambda p: p.kill())
     fake = _use(monkeypatch, _Yoinks(hang=True))
 
     result = await tool.execute(URL)
