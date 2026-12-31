@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 import shutil
 from pathlib import Path
 
 from weebot.config.secret_accessor import SecretAccessor
 from weebot.core.child_env import build_child_env
+from weebot.core.process_lifecycle import kill_process_tree
 from weebot.infrastructure.adapters.platform_encoding import safe_decode
 from weebot.application.ports.sandbox_port import (
     SandboxCapability,
@@ -16,6 +19,8 @@ from weebot.application.ports.sandbox_port import (
     SandboxResult,
     SandboxType,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class WSL2Sandbox(SandboxPort):
@@ -158,11 +163,20 @@ class WSL2Sandbox(SandboxPort):
                 stderr=asyncio.subprocess.PIPE,
                 cwd=str(working_dir) if working_dir is not None else None,
                 env=merged_env,
+                start_new_session=True,  # its own group, so a POSIX tree kill stays in it
             )
 
-            stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            try:
+                stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            except BaseException:  # timeout, cancel, or a failed read
+                logger.debug("wsl command did not finish; killing its process tree")
+                # shortcut: kills the Windows side only and relies on WSL ending the Linux
+                # processes with it; run them under Linux `timeout` if any are seen to survive.
+                await self._kill(proc)
+                raise
 
         except TimeoutError:
+            logger.debug("wsl command timed out after %.0fs", timeout)
             return SandboxResult(
                 stdout="",
                 stderr=f"Process killed after {timeout:.0f}s timeout.",
@@ -193,6 +207,18 @@ class WSL2Sandbox(SandboxPort):
             elapsed_ms=elapsed_ms,
             sandbox_type=self.sandbox_type,
         )
+
+    @staticmethod
+    async def _kill(proc: asyncio.subprocess.Process) -> None:
+        try:
+            await asyncio.to_thread(kill_process_tree, proc)
+        except Exception as exc:
+            logger.warning("could not kill the wsl process tree: %r", exc)
+        with contextlib.suppress(OSError):  # it already ended
+            proc.kill()
+        # Bounded: a detached descendant can still hold the pipes open.
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(proc.wait(), timeout=5)
 
     async def execute_shell(
         self,

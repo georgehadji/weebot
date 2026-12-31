@@ -122,11 +122,18 @@ class DebateTool(BaseTool):
 
         dispatcher = DispatchAgentsTool(flow_factory=self._flow_factory)
         dispatch_result = await dispatcher.execute(tasks=tasks, max_concurrency=3)
+        if not dispatch_result.success:
+            return dispatch_result
         sub_results = dispatch_result.data.get("results", [])
+        answered = [r for r in sub_results if r.get("status") != "failed"]
+        if not answered:
+            return ToolResult.error_result(
+                f"{dispatch_result.output} First error: {sub_results[0].get('error')}"
+            )
 
         # 2. Reconciler synthesizes
         viewpoints = []
-        for r in sub_results:
+        for r in answered:
             role = r.get("task_id", "").replace("debate-", "")
             summary = r.get("summary", "")
             viewpoints.append(

@@ -28,6 +28,8 @@ class BerbTool(BaseTool):
     output_trust: ClassVar[OutputTrust] = OutputTrust.LOCAL
 
     _tool_config: ToolConfig | None = PrivateAttr(default=None)
+    # A research run takes minutes; the base 60 s would cut every one short.
+    default_timeout_seconds: int = 600
 
     def set_config(self, config: ToolConfig) -> None:
         """Inject a ToolConfig (Berb endpoint/creds) via the tool registry."""
@@ -105,7 +107,11 @@ class BerbTool(BaseTool):
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                stdout, stderr = await process.communicate()
+                try:
+                    stdout, stderr = await process.communicate()
+                finally:
+                    if process.returncode is None:  # cancelled: do not leave it running
+                        process.kill()
 
                 if process.returncode != 0:
                     err_msg = (

@@ -25,6 +25,7 @@ from sse_starlette.sse import EventSourceResponse
 from weebot.application.ports.event_bus_port import EventBusPort
 from weebot.application.ports.idempotency_port import IdempotencyPort
 from weebot.application.ports.state_repo_port import StateRepositoryPort
+from weebot.domain.models.event import DoneEvent, ErrorEvent, SessionPresenceEvent
 from weebot.domain.models.session import Session, SessionAction, SessionStatus
 from weebot.domain.services.session_title import derive_session_title
 from weebot.interfaces.web import openai_adapter as adapter
@@ -109,7 +110,16 @@ class _Tap:
         bus.subscribe(self._on_event)
 
     async def _on_event(self, event: Any) -> None:
-        if getattr(event, "session_id", "") == self._session_id:
+        if isinstance(event, SessionPresenceEvent):
+            # A crashed or stopped run emits no terminal event: its presence is the only word.
+            if event.about_session_id == self._session_id and event.status in (
+                SessionStatus.FAILED.value,
+                SessionStatus.CANCELLED.value,
+            ):
+                sid = self._session_id
+                self.queue.try_put(ErrorEvent(session_id=sid, error=f"run {event.status}"))
+                self.queue.try_put(DoneEvent(session_id=sid, status="failed"))
+        elif getattr(event, "session_id", "") == self._session_id:
             self.queue.try_put(event)
 
     def close(self) -> None:
@@ -271,8 +281,8 @@ async def create_run(
     candidate = _check_id(body.session_id or str(uuid.uuid4()))
     if idempotency_key:
         store = request.app.state.container.get(IdempotencyPort)
-        winner = await store.put(idempotency_key, principal, candidate)
-        if winner != candidate:
+        winner, inserted = await store.put(idempotency_key, principal, candidate)
+        if not inserted:
             return _run_body(await _load_owned(request, repo, winner))
     try:
         session, tap = await _begin(

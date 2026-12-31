@@ -325,6 +325,8 @@ class TaskRunner:
         async with self._lock_for(session.id):
             if self._live_task(session.id) is not None:
                 raise ValueError(f"Session {session.id} is already running")
+            if session.status not in (SessionStatus.PENDING, SessionStatus.RUNNING):  # new input
+                session = _with_extra(session, **{_RETRIES_KEY: None})  # full retry budget
             return await self._start_direct(session.without_pending_gate(), flow_factory)
 
     async def enqueue_session(
@@ -437,9 +439,7 @@ class TaskRunner:
                 try:
                     await self._state_repo.save_session(session)
                 except Exception:
-                    logger.warning(
-                        "could not persist retry count for %s", session_id, exc_info=True
-                    )
+                    logger.warning("cannot persist retry count for %s", session_id, exc_info=True)
                 backoff = 5.0 * (2 ** (self._max_session_retries - remaining))
                 logger.info(
                     "Retrying session %s in %.0fs (%d retries remaining)",
@@ -561,7 +561,7 @@ class TaskRunner:
                     raise ValueError(f"Session {session_id} was cancelled or deleted meanwhile")
 
             session = session.add_user_message(answer, message_id=message_id)
-            session = session.set_status(SessionStatus.RUNNING)
+            session = _with_extra(session.set_status(SessionStatus.RUNNING), **{_RETRIES_KEY: None})
             await self._state_repo.save_session(session)
             # The answer, not last_prompt: FlowRouter reads it as the reply to the
             # pending plan review or gate. Running the task text again would be

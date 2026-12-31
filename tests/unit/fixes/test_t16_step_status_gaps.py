@@ -102,7 +102,7 @@ async def _update(steps: list[Step], planner: _Planner, via_mediator: bool = Fal
         set_state=MagicMock(),
         _emit=AsyncMock(),
         _llm=None,
-        _session=SimpleNamespace(id="t16"),
+        _session=Session(id="t16", user_id="u", agent_id="a"),
         _hooks=None,
         _tools=[],
     )

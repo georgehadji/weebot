@@ -10,8 +10,8 @@ those commands here rather than through ``bash``:
   ``OutputTrust.EXTERNAL``, so the executor fences it and the session is
   tainted for the egress check.
 - Only read commands run. Each program has an allowlist of subcommands and
-  flags; uploads (``curl -d/-T/-F``), method changes (``-X``), file writes,
-  logins, cookie reads, installs and shell metacharacters are refused.
+  flags, matched by exact spelling: anything not listed is refused. ``curl``
+  and ``yt-dlp`` open public hosts only, and redirects are checked per hop.
 - The command is split with ``shlex`` and run as an argument list, never a
   shell, with a minimal environment (Weebot's API keys are not inherited).
 
@@ -26,8 +26,10 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shlex
 import shutil
+from urllib.parse import urlsplit
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar
@@ -36,7 +38,9 @@ from weebot.domain.models.output_trust import OutputTrust
 from pydantic import PrivateAttr
 
 from weebot.config.tool_config import ToolConfig, resolve_setting
+from weebot.core.egress_guard import HostClass, classify_host
 from weebot.tools.base import BaseTool, ToolResult
+from weebot.tools.camofox_browser import _blocked_literal, _url_error
 
 logger = logging.getLogger(__name__)
 
@@ -56,86 +60,225 @@ _CHILD_ENV_KEYS = (
 
 # ── Per-program allowlists: return an error string, or None when allowed ──
 
+_Options = list[tuple[str, str | None]]
+
+
+def _parse(
+    program: str, args: list[str], bools: set[str], valued: set[str]
+) -> tuple[_Options, list[str], str | None]:
+    """(options, other words, error). Only the listed spellings of a flag pass."""
+    options: _Options = []
+    words: list[str] = []
+    rest = iter(args)
+    for arg in rest:
+        if not arg.startswith("-"):
+            words.append(arg)
+            continue
+        refused = f"{program}: flag {arg} is not allowed"
+        if arg in bools:
+            options.append((arg, None))
+            continue
+        if arg in ("-", "--"):
+            return options, words, refused
+        if arg.startswith("--"):
+            name, eq, value = arg.partition("=")
+            if name not in valued:
+                return options, words, refused
+            options.append((name, value if eq else next(rest, None)))
+        else:  # combined short flags: -sSL, -n5
+            for pos, letter in enumerate(arg[1:], 1):
+                name = f"-{letter}"
+                if name in valued:
+                    options.append((name, arg[pos + 1 :] or next(rest, None)))
+                    break
+                if name not in bools:
+                    return options, words, refused
+                options.append((name, None))
+        if options[-1][0] in valued and options[-1][1] is None:
+            return options, words, f"{program}: {options[-1][0]} needs a value"
+    return options, words, None
+
+
+def _web_url_error(url: str) -> str | None:
+    """Refuse all but a plainly written http(s) URL to a public host (no DNS here)."""
+    if not url.lower().startswith(("https://", "http://")):
+        return f"{url!r} is not an http(s) URL"
+    if any(c <= " " for c in url):
+        return f"{url!r} contains spaces or control characters"
+    try:
+        parts = urlsplit(url)
+        netloc, host = parts.netloc, parts.hostname
+    except ValueError as exc:
+        logger.debug("agent_reach: cannot parse URL %r: %s", url, exc)
+        return f"{url!r} is not a valid URL"
+    if not host or not netloc.isascii() or any(c in netloc for c in "@%\\"):
+        return f"{url!r}: write the host plainly, without credentials or escapes"
+    if classify_host(host) is not HostClass.PUBLIC or _blocked_literal(host):
+        return f"{host} is a private or local address"
+    return None
+
 
 def _check_agent_reach(args: list[str]) -> str | None:
     if not args or args[0] not in ("doctor", "check-update", "version", "watch"):
         return "agent-reach: only doctor, check-update, version and watch run here"
-    return None
+    bools = {"--json"} if args[0] == "doctor" else set()
+    _, words, error = _parse("agent-reach", args[1:], bools, set())
+    return error or (f"agent-reach: unexpected {words[0]!r}" if words else None)
 
 
-_CURL_FLAGS = {"-s", "-S", "-sS", "-Ss", "-L", "-sL", "-Ls", "-sSL", "--compressed", "--get"}
-_CURL_FLAGS_WITH_VALUE = {"-H", "--header", "-A", "--user-agent", "-m", "--max-time"}
+_CURL_FLAGS = {"-s", "-S", "-L", "--compressed", "--get"}
+_CURL_VALUED = {"-H", "--header", "-A", "--user-agent", "-m", "--max-time"}
+# No user config file, no URL globbing, and only errors on stderr.
+_CURL_SAFE = ["-q", "-g", "-sS"]
 
 
 def _check_curl(args: list[str]) -> str | None:
-    urls = 0
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        if arg in _CURL_FLAGS_WITH_VALUE:
-            i += 2
+    options, urls, error = _parse("curl", args, _CURL_FLAGS, _CURL_VALUED)
+    if error:
+        return error
+    for name, value in options:
+        if name not in ("-H", "--header"):
             continue
-        if arg.startswith("-"):
-            if arg not in _CURL_FLAGS:
-                return f"curl: flag {arg} is not allowed (read-only GET flags only)"
-        elif arg.lower().startswith(("https://", "http://")):
-            urls += 1
-        else:
-            return f"curl: {arg!r} is not an http(s) URL"
-        i += 1
-    return None if urls else "curl: no URL"
+        header = (value or "").strip()
+        if header.startswith("@"):
+            return "curl: a header cannot be read from a file"
+        if header.lower().startswith("host:"):
+            return "curl: the Host header cannot be set"
+    if len(urls) != 1:
+        return "curl: give exactly one URL"
+    error = _web_url_error(urls[0])
+    return f"curl: {error}" if error else None
 
 
-_GH_READ = {
-    "search": None,  # any search kind
-    "repo": {"view", "list"},
-    "issue": {"view", "list"},
-    "pr": {"view", "list", "diff"},
-    "release": {"view", "list"},
+_GH_OUTPUT = {"--json", "--jq", "-q", "--template", "-t"}
+_GH_REPO = _GH_OUTPUT | {"-R", "--repo"}
+_GH_LIST = _GH_REPO | {
+    "-L", "--limit", "-s", "--state", "-l", "--label", "-A", "--author",
+    "-a", "--assignee", "-S", "--search",
 }
-_GH_API_WRITE_FLAGS = {"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"}
+_GH_SEARCH = (
+    _GH_REPO
+    | {"-L", "--limit", "--sort", "--order", "--language", "--owner", "--state", "--label"}
+    | {"--author", "--assignee", "--match", "--stars", "--forks", "--topic", "--filename"}
+    | {"--extension", "--visibility", "--license", "--created", "--updated"}
+)
+_GH_SEARCH_BOOLS = {"--archived", "--draft", "--merged"}
+# (subcommand, verb) -> (flags without a value, flags with one)
+_GH_READ: dict[tuple[str, str], tuple[set[str], set[str]]] = {
+    **{
+        ("search", kind): (_GH_SEARCH_BOOLS, _GH_SEARCH)
+        for kind in ("repos", "code", "issues", "prs", "commits")
+    },
+    ("repo", "view"): (set(), _GH_OUTPUT | {"-b", "--branch"}),
+    ("repo", "list"): (
+        {"--source", "--fork", "--archived", "--no-archived"},
+        _GH_OUTPUT | {"-L", "--limit", "-l", "--language", "--topic", "--visibility"},
+    ),
+    ("issue", "view"): ({"-c", "--comments"}, _GH_REPO),
+    ("issue", "list"): (set(), _GH_LIST | {"-m", "--milestone", "--mention"}),
+    ("pr", "view"): ({"-c", "--comments"}, _GH_REPO),
+    ("pr", "list"): ({"-d", "--draft"}, _GH_LIST | {"-B", "--base", "-H", "--head"}),
+    ("pr", "diff"): ({"--patch", "--name-only"}, {"-R", "--repo", "--color"}),
+    ("release", "view"): (set(), _GH_REPO),
+    ("release", "list"): (
+        {"--exclude-drafts", "--exclude-pre-releases"},
+        _GH_REPO | {"-L", "--limit", "-O", "--order"},
+    ),
+}
+# gh api sends GET unless given a field, an input or a method: none of those are listed.
+_GH_API_BOOLS = {"--paginate", "--slurp", "-i", "--include"}
+_GH_API_VALUED = _GH_OUTPUT | {"--cache", "-p", "--preview", "-H", "--header"}
+_GH_API_HEADERS = ("accept", "x-github-api-version")
 
 
 def _check_gh(args: list[str]) -> str | None:
-    if not args:
-        return "gh: no subcommand"
-    if args[0] == "api":
-        if any(a in _GH_API_WRITE_FLAGS or a.startswith(("-X", "--method=")) for a in args):
-            return "gh api: only GET requests run here"
+    if args[:1] == ["api"]:
+        options, words, error = _parse("gh api", args[1:], _GH_API_BOOLS, _GH_API_VALUED)
+        if error:
+            return error
+        for name, value in options:
+            header = (value or "").split(":", 1)[0].strip().lower()
+            if name in ("-H", "--header") and header not in _GH_API_HEADERS:
+                return f"gh api: only the {' and '.join(_GH_API_HEADERS)} headers"
+        if len(words) != 1:
+            return "gh api: give exactly one endpoint"
+        if "://" in words[0] and not words[0].startswith("https://api.github.com/"):
+            return "gh api: only api.github.com"
         return None
-    if args[0] not in _GH_READ:
-        return f"gh {args[0]}: not a read subcommand"
-    allowed = _GH_READ[args[0]]
-    if allowed is not None and (len(args) < 2 or args[1] not in allowed):
-        return f"gh {args[0]}: only {', '.join(sorted(allowed))}"
-    return None
+    flags = _GH_READ.get((args[0], args[1])) if len(args) > 1 else None
+    if flags is None:
+        verbs = sorted(f"{a} {b}" for a, b in _GH_READ)
+        return f"gh: only api and {', '.join(verbs)}"
+    return _parse(f"gh {args[0]}", args[2:], *flags)[2]
 
 
 _YTDLP_READ_FLAGS = {"--dump-json", "-j", "-J", "--dump-single-json", "--skip-download",
-                     "--print", "--list-subs", "--simulate", "-s", "--get-title"}
-_YTDLP_FORBIDDEN = ("--exec", "--batch-file", "-a", "--cookies", "--cookies-from-browser",
-                    "--config-location", "--plugin-dirs", "--netrc", "-u", "--username",
-                    "-p", "--password", "--update", "-U")
+                     "--print", "-O", "--list-subs", "--simulate", "-s", "--get-title"}
+_YTDLP_FLAGS = (_YTDLP_READ_FLAGS - {"--print", "-O"}) | {
+    "--write-sub", "--write-subs", "--write-auto-sub", "--write-auto-subs", "--write-comments",
+    "--write-info-json", "--flat-playlist", "--no-playlist", "--no-warnings", "-q", "--quiet",
+}
+_YTDLP_VALUED = {
+    "--print", "-O", "-o", "--output", "--sub-lang", "--sub-langs", "--sub-format",
+    "--extractor-args", "--playlist-end", "-I", "--playlist-items",
+}
+# No config file from the working folder, and never the video itself.
+_YTDLP_SAFE = ["--ignore-config", "--skip-download"]
 
 
 def _check_ytdlp(args: list[str]) -> str | None:
-    for arg in args:
-        if any(arg == f or arg.startswith(f + "=") for f in _YTDLP_FORBIDDEN):
-            return f"yt-dlp: {arg} is not allowed"
-    if not any(a in _YTDLP_READ_FLAGS for a in args):
+    options, targets, error = _parse("yt-dlp", args, _YTDLP_FLAGS, _YTDLP_VALUED)
+    if error:
+        return error
+    if not any(name in _YTDLP_READ_FLAGS for name, _ in options):
         return "yt-dlp: metadata or subtitles only (--dump-json, --skip-download, --print)"
+    if any(n == "--extractor-args" and not (v or "").startswith("youtube:") for n, v in options):
+        return "yt-dlp: --extractor-args is for youtube: only"
+    if not targets:
+        return "yt-dlp: no URL"
+    for target in targets:
+        if not re.match(r"ytsearch\d*:", target) and (error := _web_url_error(target)):
+            return f"yt-dlp: {error}"
     return None
+
+
+_BILI_OUTPUT = {"--json", "--yaml"}
+_BILI_READ: dict[str, tuple[set[str], set[str]]] = {
+    "search": (_BILI_OUTPUT, {"--type", "--page", "-n", "--max"}),
+    "subtitle": (_BILI_OUTPUT, set()),
+    "video": (
+        _BILI_OUTPUT
+        | {"-s", "--subtitle", "-st", "--subtitle-timeline", "-c", "--comments"}
+        | {"--ai", "-r", "--related"},
+        {"--subtitle-format"},
+    ),
+}
 
 
 def _check_bili(args: list[str]) -> str | None:
-    if not args or args[0] not in ("search", "subtitle", "video"):
+    if not args or args[0] not in _BILI_READ:
         return "bili: only search, subtitle and video run here"
-    return None
+    return _parse("bili", args[1:], *_BILI_READ[args[0]])[2]
+
+
+_MCPORTER_VALUES = {"--timeout": r"\d+", "--output": "text|json|markdown|raw"}
 
 
 def _check_mcporter(args: list[str]) -> str | None:
-    if len(args) < 2 or args[0] != "call" or not args[1].startswith("exa."):
-        return "mcporter: only `mcporter call exa.<tool> ...` (Exa search) runs here"
+    if len(args) < 2 or args[0] != "call" or not re.fullmatch(r"exa\.\w+", args[1]):
+        return "mcporter: only `mcporter call exa.<tool> key=value ...` (Exa search) runs here"
+    options, words, error = _parse("mcporter", args[2:], set(), set(_MCPORTER_VALUES))
+    if error:
+        return error
+    # mcporter looks for its own flags among the values too, so each must be plain.
+    for name, value in options:
+        if not re.fullmatch(_MCPORTER_VALUES[name], value or ""):
+            return f"mcporter: bad value for {name}"
+    for word in words:
+        # mcporter reads "@path" values from disk; tool= and server= would retarget the call.
+        match = re.match(r"([A-Za-z_]\w*)=(?!@)", word)
+        if match is None or match[1] in ("tool", "server"):
+            return f"mcporter: {word!r} is not an allowed key=value argument"
     return None
 
 
@@ -147,13 +290,17 @@ _RULES: dict[str, Callable[[list[str]], str | None]] = {
     "bili": _check_bili,
     "mcporter": _check_mcporter,
 }
+_SAFE_FLAGS = {"curl": _CURL_SAFE, "yt-dlp": _YTDLP_SAFE}
+_MAX_REDIRECTS = 5
 
 
 def validate(command: str) -> tuple[list[str] | None, str | None]:
     """Split *command* and check it against the allowlists: (argv, error)."""
     try:
-        argv = shlex.split(command, posix=True)
+        # A backslash at a line end continues the command, as the skill's examples do.
+        argv = shlex.split(re.sub(r"\\\r?\n", " ", command), posix=True)
     except ValueError as exc:
+        logger.debug("agent_reach: unparsable command: %s", exc)
         return None, f"cannot parse command: {exc}"
     if not argv:
         return None, "empty command"
@@ -164,7 +311,33 @@ def validate(command: str) -> tuple[list[str] | None, str | None]:
     if rule is None:
         return None, f"{argv[0]} is not an Agent-Reach read channel here ({', '.join(_RULES)})"
     error = rule(argv[1:])
-    return (None, error) if error else ([program, *argv[1:]], None)
+    if error:
+        return None, error
+    return [program, *_SAFE_FLAGS.get(program, []), *argv[1:]], None
+
+
+def _manual_redirects(argv: list[str]) -> tuple[list[str], bool]:
+    """Take -L from curl and have it report the next hop instead, so each one is checked."""
+    options, urls, _ = _parse("curl", argv[1 + len(_CURL_SAFE) :], _CURL_FLAGS, _CURL_VALUED)
+    if not any(name == "-L" for name, _ in options):
+        return argv, False
+    kept = [t for name, value in options if name != "-L" for t in (name, value) if t is not None]
+    report = ["-w", r"%{stderr}\n%{redirect_url}"]
+    return ["curl", *_CURL_SAFE, *report, *kept, *urls], True
+
+
+def _redirected_command(command: str, location: str) -> str:
+    """*command* aimed at *location*, without credentials if that is another host."""
+    options, urls, _ = _parse("curl", shlex.split(command)[1:], _CURL_FLAGS, _CURL_VALUED)
+    old, new = urlsplit(urls[0]), urlsplit(location)
+    # Scheme too: an https credential must not be resent over plain http.
+    same_host = (old.scheme, old.netloc.lower()) == (new.scheme, new.netloc.lower())
+    argv = ["curl"]
+    for name, value in options:
+        secret = (value or "").lstrip().lower().startswith(("authorization:", "cookie:"))
+        if same_host or not secret:
+            argv += [t for t in (name, value) if t is not None]
+    return shlex.join([*argv, location])
 
 
 # ── Locating binaries and the skill files ──────────────────────────────────
@@ -278,9 +451,21 @@ class AgentReachTool(BaseTool):
             return self._guide(kwargs.get("topic"))
         if action != "run":
             return ToolResult(output="", error="action must be run or guide")
-        argv, error = validate(str(kwargs.get("command") or ""))
+        return await self._run(str(kwargs.get("command") or ""), hops=0)
+
+    async def _run(self, command: str, hops: int) -> ToolResult:
+        argv, error = validate(command)
         if error:
             return ToolResult(output="", error=f"agent_reach refused: {error}")
+        follow = False
+        if argv[0] in ("curl", "yt-dlp"):
+            # shortcut: the name is looked up here and again by the program; a filtering
+            # proxy would close that gap. yt-dlp's own redirects are not checked either.
+            for url in [a for a in argv if a.lower().startswith(("https://", "http://"))]:
+                if error := await _url_error(url):
+                    return ToolResult(output="", error=f"agent_reach {error}")
+        if argv[0] == "curl":
+            argv, follow = _manual_redirects(argv)
         binary = _resolve(argv[0], self._tool_config)
         if binary is None:
             return ToolResult(
@@ -296,6 +481,8 @@ class AgentReachTool(BaseTool):
         proc = await asyncio.create_subprocess_exec(
             *prefix,
             *argv[1:],
+            # mcporter also reads config/mcporter.json below its cwd; Exa is set up in home.
+            cwd=str(Path.home()) if argv[0] == "mcporter" else None,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=_child_env(),
@@ -312,6 +499,13 @@ class AgentReachTool(BaseTool):
             return ToolResult(
                 output="", error=f"{argv[0]} failed (exit {proc.returncode}): {detail}"
             )
+        if follow:
+            # The last stderr line is curl's %{redirect_url}, empty when there is none.
+            hop = err.decode("utf-8", errors="replace").split("\n")[-1].strip()
+            if hop:
+                if hops >= _MAX_REDIRECTS:
+                    return ToolResult(output="", error="agent_reach: too many redirects")
+                return await self._run(_redirected_command(command, hop), hops + 1)
         if len(text) > _MAX_CHARS:
             text = text[:_MAX_CHARS] + f"\n\n[truncated at {_MAX_CHARS} of {len(text)} characters]"
         return ToolResult(output=text)

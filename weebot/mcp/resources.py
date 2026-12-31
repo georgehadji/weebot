@@ -97,7 +97,7 @@ def build_state_json(state_repo: Any | None = None) -> str:
                     "active_sessions": len(active),
                     "sessions": [
                         {
-                            "session_id": s.session_id,
+                            "session_id": s.id,
                             "status": s.status.value if s.status else "unknown",
                         }
                         for s in sessions[:10]

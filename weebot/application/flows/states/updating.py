@@ -9,6 +9,7 @@ from collections.abc import AsyncGenerator
 if TYPE_CHECKING:
     from weebot.application.flows.plan_act_flow import PlanActFlow
 from weebot.application.flows.states._dead_end import fail_run
+from weebot.application.flows.states._execution_gates import clear_constraint_acks
 from weebot.application.flows.states.base import (
     AgentStatus,
     FlowState,
@@ -264,6 +265,7 @@ class UpdatingState(FlowState):
         # plan. Marking it COMPLETED regardless is what turned a failed update
         # into a completed step.
         if update_success:
+            context._session = clear_constraint_acks(context._session)
             # UNVERIFIED too: left alone, a step that stays first in line is re-run, fails the
             # evidence gate again and brings the flow back here until the repetition cap.
             if last_step and last_step.status in (

@@ -74,12 +74,15 @@ _FILLER = _prefix(
 )
 
 
+_SHORT_ACK_CHARS = 40  # an acknowledgement this short carries no result
+
+
 def classify_reply(text: str) -> ReplyKind:
     """Tell a refusal from filler: a refusal fails the step, filler does not."""
     t = text.strip().lower().replace("\u2019", "'")
     if _REFUSAL.match(t):
         return ReplyKind.REFUSAL
-    if not t or _FILLER.match(t) or len(t) < 20:
+    if not t or (len(t) < _SHORT_ACK_CHARS and _FILLER.match(t)):
         return ReplyKind.FILLER
     return ReplyKind.ANSWER
 

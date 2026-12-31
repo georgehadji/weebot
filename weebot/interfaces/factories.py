@@ -305,6 +305,7 @@ def _get_flow_factory(llm_port: LLMPort | None) -> Any | None:
             return None
 
         def _factory(session):
+            from weebot.application.cqrs.mediator import Mediator
             from weebot.application.flows.plan_act_flow import PlanActFlow
             from weebot.application.models.plan_act_flow_config import PlanActFlowConfig
 
@@ -314,6 +315,8 @@ def _get_flow_factory(llm_port: LLMPort | None) -> Any | None:
                 session=session,
                 event_bus=event_bus,
                 state_repo=state_repo,
+                # Resolved per flow: the Mediator's own factory builds tools.
+                mediator=_cached(Mediator),
                 persistence_adapter=_cached("session_persistence"),
             )
             return PlanActFlow(config=config)

@@ -387,6 +387,7 @@ class ToolBatchRunner:
             )
         )
         outcome.abort_step = True
+        outcome.paused = True
         return True
 
     def _policy_error_loop(self, step: Step, result: ToolResult, outcome: BatchOutcome) -> bool:
@@ -433,6 +434,7 @@ class ToolBatchRunner:
             )
         )
         outcome.abort_step = True
+        outcome.paused = True
         return True
 
     async def _middleware(

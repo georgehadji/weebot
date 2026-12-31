@@ -17,7 +17,14 @@ Supported patterns:
 
 from __future__ import annotations
 
+import logging
 import re
+
+from apscheduler.triggers.cron import CronTrigger
+
+from weebot.scheduling.scheduler import _parse_cron_expression
+
+logger = logging.getLogger(__name__)
 
 # Day name to cron day-of-week number
 _DAY_NAMES = {
@@ -42,7 +49,7 @@ _DAY_NAMES = {
 
 
 def parse_schedule(text: str) -> dict | None:
-    """Parse a natural-language schedule into a cron trigger config.
+    """Parse a natural-language schedule into a cron expression the scheduler accepts.
 
     Args:
         text: Natural language schedule, e.g. "every Friday at 2pm"
@@ -50,30 +57,43 @@ def parse_schedule(text: str) -> dict | None:
 
     Returns:
         A dict with keys ``cron_expression`` and ``description``, or
-        ``None`` if the schedule could not be parsed.
+        ``None`` if the schedule could not be parsed or cannot run.
 
     Example:
         >>> parse_schedule("every day at 9am")
         {"cron_expression": "0 9 * * *", "description": "Daily at 09:00"}
     """
+    parsed = _match_schedule(text)
+    if parsed is None:
+        return None
+    try:
+        CronTrigger(**_parse_cron_expression(parsed["cron_expression"]))
+    except ValueError as exc:
+        logger.warning("Schedule %r cannot run: %s", text, exc)
+        return None
+    return parsed
+
+
+def _match_schedule(text: str) -> dict | None:
+    """Match *text* against the supported patterns, without range checks."""
     text_lower = text.strip().lower()
 
     # Extract time (HH:MM or HHam/HHpm)
     hour, minute = _extract_time(text_lower)
 
     # Pattern 1: "every N hours/minutes" → interval
-    interval_match = re.search(r"every (\d+)\s*(hour|minute|min|h|m)s?", text_lower)
+    interval_match = re.search(r"every (\d+)\s*(hours?|hrs?|minutes?|mins?|h|m)\b", text_lower)
     if interval_match:
         amount = int(interval_match.group(1))
         unit = interval_match.group(2)
-        if unit in ("hour", "h"):
+        if unit.startswith("h"):
             return {
-                "cron_expression": f"0 */{amount} * * *",
+                "cron_expression": "0 0 * * *" if amount == 24 else f"0 */{amount} * * *",
                 "description": f"Every {amount} hour(s)",
             }
         else:
             return {
-                "cron_expression": f"*/{amount} * * * *",
+                "cron_expression": "0 * * * *" if amount == 60 else f"*/{amount} * * * *",
                 "description": f"Every {amount} minute(s)",
             }
 

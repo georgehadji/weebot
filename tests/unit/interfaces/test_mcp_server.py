@@ -431,8 +431,8 @@ class TestLiveResources:
     def test_state_json_with_state_manager_returns_projects(self) -> None:
         from weebot.domain.models.session import SessionStatus
 
-        session1 = type("S", (), {"session_id": "p1", "status": SessionStatus.RUNNING})()
-        session2 = type("S", (), {"session_id": "p2", "status": SessionStatus.COMPLETED})()
+        session1 = type("S", (), {"id": "p1", "status": SessionStatus.RUNNING})()
+        session2 = type("S", (), {"id": "p2", "status": SessionStatus.COMPLETED})()
         mock_repo = type(
             "Repo", (), {"list_sessions": AsyncMock(return_value=[session1, session2])}
         )()
@@ -444,7 +444,7 @@ class TestLiveResources:
     def test_state_json_no_active_projects_reports_idle(self) -> None:
         from weebot.domain.models.session import SessionStatus
 
-        session1 = type("S", (), {"session_id": "p1", "status": SessionStatus.COMPLETED})()
+        session1 = type("S", (), {"id": "p1", "status": SessionStatus.COMPLETED})()
         mock_repo = type("Repo", (), {"list_sessions": AsyncMock(return_value=[session1])})()
         data = json.loads(build_state_json(state_repo=mock_repo))
         assert data["status"] == "idle"
@@ -484,7 +484,7 @@ class TestLiveResources:
     async def test_server_passes_state_manager_to_resource(self) -> None:
         from weebot.domain.models.session import SessionStatus
 
-        session1 = type("S", (), {"session_id": "live", "status": SessionStatus.RUNNING})()
+        session1 = type("S", (), {"id": "live", "status": SessionStatus.RUNNING})()
         mock_repo = type("Repo", (), {"list_sessions": AsyncMock(return_value=[session1])})()
         server = WeebotMCPServer(state_manager=mock_repo)
         contents = await server.mcp.read_resource("weebot://state")

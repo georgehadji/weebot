@@ -27,6 +27,8 @@ class ScraperTool(BaseTool):
     output_trust: ClassVar[OutputTrust] = OutputTrust.EXTERNAL
 
     _tool_config: ToolConfig | None = PrivateAttr(default=None)
+    # Room for all three methods, docker-compose included.
+    default_timeout_seconds: int = 300
 
     def set_config(self, config: ToolConfig) -> None:
         """Inject a ToolConfig (Spacescraper endpoint/creds) via the tool registry."""
@@ -88,7 +90,11 @@ class ScraperTool(BaseTool):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await process.communicate()
+            try:
+                stdout, stderr = await process.communicate()
+            finally:
+                if process.returncode is None:  # cancelled: do not leave it running
+                    process.kill()
 
             if process.returncode != 0:
                 err_msg = (
@@ -121,7 +127,11 @@ class ScraperTool(BaseTool):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await process.communicate()
+            try:
+                stdout, stderr = await process.communicate()
+            finally:
+                if process.returncode is None:
+                    process.kill()
             if process.returncode != 0:
                 err_msg = (
                     stderr.decode(errors="ignore").strip() or stdout.decode(errors="ignore").strip()

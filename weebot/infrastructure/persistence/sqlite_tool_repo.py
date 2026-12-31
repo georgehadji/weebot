@@ -89,13 +89,15 @@ class SQLiteToolRepository(ToolRepositoryPort):
     async def query_notes(self, search: str = "", limit: int = 20) -> list[dict]:
         conn = await self._connect()
         try:
-            if search:
+            # Each word quoted: unquoted, "follow-up" is FTS5 syntax for column "up".
+            match = " ".join('"' + word.replace('"', '""') + '"' for word in search.split())
+            if match:
                 cursor = await conn.execute(
                     """SELECT kb_notes.* FROM kb_notes
                        JOIN kb_notes_fts ON kb_notes.id = kb_notes_fts.rowid
                        WHERE kb_notes_fts MATCH ?
                        ORDER BY kb_notes.created_at DESC LIMIT ?""",
-                    (search, limit),
+                    (match, limit),
                 )
                 rows = await cursor.fetchall()
             else:

@@ -20,6 +20,7 @@ from pydantic import ConfigDict
 
 from weebot.core.workflow_orchestrator import WorkflowOrchestrator, WorkflowResult
 from weebot.tools.base import BaseTool, ToolResult
+from weebot.tools.dispatch_agents import run_sub_agent
 
 logger = logging.getLogger(__name__)
 
@@ -158,23 +159,15 @@ class WorkflowOrchestratorTool(BaseTool):
             async with semaphore:
                 session = self._make_session(task_id)
                 flow = self._flow_factory(session)
-                summary_lines: list[str] = []
-                prompt = description
                 try:
-                    async for event in flow.run(prompt):
-                        event_type = getattr(event, "type", None) or getattr(
-                            event, "event_type", None
-                        )
-                        if event_type in ("message", "MESSAGE"):
-                            content = getattr(event, "content", None) or getattr(
-                                event, "message", ""
-                            )
-                            summary_lines.append(str(content))
-                    summary = summary_lines[-1] if summary_lines else "(no output)"
-                    return {"task_id": task_id, "status": "completed", "summary": summary[:2000]}
+                    summary, error = await run_sub_agent(flow, description)
+                    if error:
+                        raise RuntimeError(error)
                 except Exception as exc:
+                    # Raised on: the orchestrator counts a returned dict as a completed task.
                     logger.warning("DAG sub-agent failed for task_id=%s: %s", task_id, exc)
-                    return {"task_id": task_id, "status": "failed", "error": str(exc)[:500]}
+                    raise
+                return {"task_id": task_id, "status": "completed", "summary": summary[:2000]}
 
         from weebot.core.log_context import session_id_var
 

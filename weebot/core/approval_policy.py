@@ -22,6 +22,7 @@ from weebot.core.shell_segments import (
     SegmentSyntax,
     after_directory_change,
     has_dynamic_command_name,
+    opens_a_group,
     parse_word,
     split_segments,
     strip_escapes,
@@ -60,9 +61,29 @@ _OVERWRITE_HINT = (
     "This overwrites a file already at the destination, and that file cannot be "
     "recovered. Check for name clashes first and keep both (add a suffix)."
 )
-# Where a PowerShell alias is the command and not a word in an argument: the start of
-# the segment, or just inside a script block or parentheses.
-_ALIAS_AT = r"(?:^|[{(])\s*"
+# Where a PowerShell alias is the command and not a word in an argument: the start of the
+# segment, inside a script block or parentheses, after a block comment or `$x =`; then
+# optionally behind `&` / `.` and a module prefix. Quotes count after `&` / `.`, or before
+# arguments: splitting on `&` leaves `& 'ri' x` as `'ri' x`.
+_ALIAS_AT = (
+    r"(?:^|[{(]|\}(?=\s)|#>|\breturn(?=\s)|(?:\$\{[^}]*\}|\$[\w:]+(?:\[[^\]]*\]|\.\w+)*)\s*\+?=)"
+    r"\s*(?:[&.]\s*(?:[\"'](?=[\w.\\-]+[\"']))?"
+    r"|[\"'](?=[\w.\\-]+[\"'](?:\s*$|\s+(?:[^=+\s-]|-[A-Za-z]))))?(?:[\w.]+\\)?"
+)
+_PLAIN_AT = r"(?:^|[{(])\s*"  # where a command word starts in Python source
+
+
+def _alias_rule(names: str) -> str:
+    """A rule for destructive aliases no substring rule reads. An argument, a block end or the
+    segment end must follow, so `colorbar(sc)` in Python code is not a command."""
+    return (
+        _ALIAS_AT + rf"(?:{names})\b(?!-)[\"']?"
+        r"(?=\s*$|\s*[\"'(}$@]|\s+(?!=|[+%-]=|[+%]\s|[*/]\s+[\w(]|[,)])\S)"
+        rf"|^(?:{names})\s*\)"
+    )
+
+
+_ALIAS_ONLY = frozenset(_alias_rule(n) for n in ("ri", "spps", "clc|sc", "rni|ren"))
 
 # Destructive PowerShell commands that always require confirmation
 _DESTRUCTIVE_KEYWORDS: set[str] = {
@@ -85,14 +106,8 @@ _DESTRUCTIVE_KEYWORDS: set[str] = {
 
 # Built-in defaults: destructive → ask, format → deny, rest → auto
 _DEFAULT_RULES: tuple[CommandRule, ...] = (
-    # Python writes inside the Output\ working directory. Shell file cmdlets
-    # there are judged by _output_scoped() instead: the Remove-Item regex that
-    # stood here matched any `\Output\` on any drive (C:\Windows\Output\x).
-    CommandRule(
-        r"open\s*\(\s*['\"].*[Oo]utput[\\\/].*['\"],\s*['\"]w",
-        ApprovalMode.AUTO_APPROVE,
-        is_regex=True,
-    ),
+    # No built-in AUTO_APPROVE rule: any text rule that approves can be met by a comment
+    # (DA-04). Shell file cmdlets on Output\ are judged by _output_scoped() instead.
     # Disk formatting — always denied
     CommandRule(
         r"\bformat\s+[a-zA-Z]:",
@@ -322,6 +337,31 @@ _DEFAULT_RULES: tuple[CommandRule, ...] = (
         undo_hint="Note the old name so the rename can be reversed.",
     ),
     # Drive erase / wipe commands
+    # Delete, stop, empty, overwrite and rename by alias (DA-22)
+    CommandRule(
+        _alias_rule("ri"),
+        ApprovalMode.ALWAYS_ASK,
+        is_regex=True,
+        undo_hint="ri is Remove-Item: the delete is permanent.",
+    ),
+    CommandRule(
+        _alias_rule("spps"),
+        ApprovalMode.ALWAYS_ASK,
+        is_regex=True,
+        undo_hint="Note the PID before stopping in case restart is needed.",
+    ),
+    CommandRule(
+        _alias_rule("clc|sc"),
+        ApprovalMode.ALWAYS_ASK,
+        is_regex=True,
+        undo_hint="This overwrites the file's content; copy it first.",
+    ),
+    CommandRule(
+        _alias_rule("rni|ren"),
+        ApprovalMode.ALWAYS_ASK,
+        is_regex=True,
+        undo_hint="Note the old name so the rename can be reversed.",
+    ),
     CommandRule(
         r"\brd\s",
         ApprovalMode.ALWAYS_ASK,
@@ -354,8 +394,8 @@ _FROZEN: bool = True
 class ExecApprovalPolicy:
     """
     Evaluates whether a shell command needs confirmation or should be denied.
-    The command is split into segments; within a segment any matching DENY
-    rule wins, else the longest matching pattern; across segments the
+    The command is split into segments; within a segment the strictest matching
+    rule wins, then the longest matching pattern; across segments the
     strictest decision wins (DENY > ASK > AUTO_APPROVE).
     """
 
@@ -377,11 +417,17 @@ class ExecApprovalPolicy:
         # command while any rule is broken — a security gate that cannot run
         # its own rules does not report clean.
         self._compiled: dict[int, re.Pattern] = {}
+        # Python source has no shell aliases: `return sc` or `copy(x)` is not a command.
+        self._compiled_python: dict[int, re.Pattern] = {}
         self._broken_rules: list[str] = []
         for i, rule in enumerate(self._rules):
             if rule.is_regex:
                 try:
                     self._compiled[i] = re.compile(rule.pattern, re.IGNORECASE)
+                    if rule.pattern not in _ALIAS_ONLY:
+                        self._compiled_python[i] = re.compile(
+                            rule.pattern.replace(_ALIAS_AT, _PLAIN_AT), re.IGNORECASE
+                        )
                 except re.error as exc:
                     self._broken_rules.append(rule.pattern)
                     logger.error(
@@ -428,7 +474,7 @@ class ExecApprovalPolicy:
 
         # ── Pure fold over segments (ICM fix plan W3.3, F04) ──
         # The command is split on ; && || | & and newlines outside quotes (R01), and
-        # each segment is judged alone, so an AUTO_APPROVE carve-out (the Output\ rule)
+        # each segment is judged alone, so an AUTO_APPROVE carve-out (_output_scoped)
         # covers only its own segment. The strictest segment wins:
         # DENY > ASK > AUTO_APPROVE. The chained-keyword check used to
         # `return` ASK before DENY rules were read, so
@@ -437,7 +483,7 @@ class ExecApprovalPolicy:
         chained = len(segments) > 1
         moved = after_directory_change(segments)
         decisions = [
-            self._evaluate_segment(segment, chained, cwd, after_cd=after_cd)
+            self._evaluate_segment(segment, chained, cwd, after_cd=after_cd, syntax=syntax)
             for segment, after_cd in zip(segments, moved, strict=True)
         ]
         worst = max(decisions, key=lambda d: d.rank, default=_NO_MATCH)
@@ -488,26 +534,29 @@ class ExecApprovalPolicy:
         ]
 
     def _evaluate_segment(
-        self, segment: str, chained: bool, cwd: str | None = None, *, after_cd: bool = False
+        self, segment: str, chained: bool, cwd: str | None = None, *, after_cd: bool = False,
+        syntax: SegmentSyntax = SegmentSyntax.SHELL,
     ) -> _SegmentDecision:
         """Judge one segment.
 
-        Any DENY rule that matches wins, whatever its length: a longer
-        ASK or AUTO_APPROVE pattern must not mask a denial (F05). Otherwise
-        the longest matching pattern decides, which keeps carve-outs such as
-        the Output\\ rule above the blanket rule they refine. With no rule,
-        a destructive keyword in a chained command still asks.
+        The strictest matching rule wins, whatever its length: a longer ASK or
+        AUTO_APPROVE pattern must not mask a denial (F05), and a longer
+        AUTO_APPROVE one must not mask an ASK (DA-04: a trailing comment
+        matching the Output\\ rule approved a delete). The pattern length only
+        picks the hint among equals. With no rule, a destructive keyword in a
+        chained command still asks.
         """
         # PowerShell drops a backtick inside a word, so `Invoke-Ex`pression` runs the same as
         # the plain spelling: every rule is read against both texts (audit F29).
         texts = (segment, plain) if (plain := strip_escapes(segment)) != segment else (segment,)
         seg_lower = segment.lower()
+        compiled = self._compiled_python if syntax is SegmentSyntax.PYTHON else self._compiled
         matches = [
             rule
             for i, rule in enumerate(self._rules)
             if (
-                any(self._compiled[i].search(t) for t in texts)
-                if rule.is_regex and i in self._compiled
+                any(compiled[i].search(t) for t in texts)
+                if rule.is_regex and i in compiled
                 else (not rule.is_regex and any(rule.pattern.lower() in t.lower() for t in texts))
             )
         ]
@@ -528,8 +577,8 @@ class ExecApprovalPolicy:
                 "The command's name is built at run time, so no rule can read it.",
                 "Run the command by its literal name.",
             )
-        if denies or matches:
-            best = max(denies or matches, key=lambda r: len(r.pattern))
+        if matches:
+            best = max(matches, key=lambda r: (_RANK[r.mode], len(r.pattern)))
             # A warning that the command destroys a file outranks a milder hint from a
             # longer rule of the same mode ("the move can be reversed" for mv -f).
             hint = next(
@@ -618,10 +667,9 @@ def is_read_only_segment(segment: str) -> bool:
     wrapped = _WRAPPED.match(seg) if seg.startswith("(") else None
     if wrapped:
         seg = wrapped.group(1).strip()
-        if "(" in seg or ")" in seg:
-            return False
     low = seg.lower()
-    if not low or any(mark in low for mark in _NOT_PLAIN):
+    # `echo (ri x)` runs ri first: a plain read holds nothing nested (DA-08).
+    if not low or any(mark in low for mark in _NOT_PLAIN) or opens_a_group(seg):
         return False
     if _VERSION.match(low):
         return True
@@ -808,6 +856,8 @@ def _output_scoped(segment: str, cwd: str | None = None) -> bool:
     guard = _IF_GUARD.match(segment.strip())
     if guard:
         return _in_output(guard.group("path"), cwd) and _output_scoped(guard.group("body"), cwd)
+    if opens_a_group(segment):
+        return False  # `Set-Content Output\\a.txt (Remove-Item x)` deletes first (DA-05)
     words = tokenize(segment)
     if not words or words[0].is_dynamic_name:
         return False

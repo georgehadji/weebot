@@ -145,7 +145,13 @@ class SwarmTool(BaseTool):
         )
 
         # 3. Synthesize — optionally using swarm bus for real-time insights
+        if not dispatch_result.success:
+            return dispatch_result
         sub_results = dispatch_result.data.get("results", [])
+        if sub_results and all(r.get("status") == "failed" for r in sub_results):
+            return ToolResult.error_result(
+                f"{dispatch_result.output} First error: {sub_results[0].get('error')}"
+            )
         # Collect bus messages for richer context
         insight_history = swarm_bus.get_all_topics()
         bus_insights = {}

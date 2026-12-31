@@ -15,6 +15,7 @@ import logging
 import uuid
 from typing import Any, ClassVar
 from weebot.domain.models.output_trust import OutputTrust
+from weebot.domain.models.session import SessionStatus
 from collections.abc import Callable
 
 from pydantic import ConfigDict
@@ -22,6 +23,30 @@ from pydantic import ConfigDict
 from weebot.tools.base import BaseTool, ToolResult
 
 logger = logging.getLogger(__name__)
+
+
+async def run_sub_agent(flow: Any, prompt: str) -> tuple[str, str | None]:
+    """Run one sub-agent flow. Returns its last message and why it failed, or None."""
+    messages: list[str] = []
+    errors: list[str] = []
+    async for event in flow.run(prompt):
+        event_type = getattr(event, "type", None) or getattr(event, "event_type", None)
+        if event_type in ("message", "MESSAGE"):
+            content = getattr(event, "content", None) or getattr(event, "message", "")
+            messages.append(str(content))
+        elif event_type == "error":
+            errors.append(str(getattr(event, "error", "") or "flow error"))
+    summary = messages[-1] if messages else "(no output)"
+
+    # The session status decides: a run may recover from an error event and complete.
+    status = getattr(getattr(flow, "_session", None), "status", None)
+    if status == SessionStatus.COMPLETED:
+        return summary, None
+    if status == SessionStatus.WAITING:
+        return summary, "sub-agent stopped to wait for human input"
+    if status in (SessionStatus.FAILED, SessionStatus.CANCELLED):
+        return summary, errors[-1] if errors else f"sub-agent session {status.value}"
+    return summary, errors[-1] if errors else None
 
 
 class DispatchAgentsTool(BaseTool):
@@ -126,18 +151,10 @@ class DispatchAgentsTool(BaseTool):
                 session = self._make_session(task_id)
                 try:
                     flow = self._flow_factory(session)
-                    summary_lines: list[str] = []
-                    async for event in flow.run(prompt):
-                        # Collect the final MessageEvent text as the task summary
-                        event_type = getattr(event, "type", None) or getattr(
-                            event, "event_type", None
-                        )
-                        if event_type in ("message", "MESSAGE"):
-                            content = getattr(event, "content", None) or getattr(
-                                event, "message", ""
-                            )
-                            summary_lines.append(str(content))
-                    summary = summary_lines[-1] if summary_lines else "(no output)"
+                    summary, error = await run_sub_agent(flow, prompt)
+                    if error:
+                        logger.warning("Sub-agent failed for task_id=%s: %s", task_id, error)
+                        return {"task_id": task_id, "status": "failed", "error": error}
 
                     # ── Tier 3.1: Publish findings to swarm bus ──
                     if self._swarm_bus is not None:

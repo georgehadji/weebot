@@ -104,18 +104,33 @@ def sandbox_child_env(
 def psutil_memory_monitor(
     pid: int, limit_bytes: int, stop_event: threading.Event, killed_flag: list[bool]
 ) -> None:
-    """Background thread: kill process if RSS exceeds limit_bytes."""
+    """Background thread: kill the process tree if its total RSS exceeds limit_bytes.
+
+    The tree, not *pid* alone: a venv's python.exe is a launcher and the memory is its
+    child's (DA-23). shortcut: pages shared between processes count once per process.
+    """
     try:
         import psutil
 
         proc = psutil.Process(pid)
         while not stop_event.wait(timeout=0.5):
             try:
-                if proc.memory_info().rss > limit_bytes:
-                    proc.kill()
-                    killed_flag[0] = True
-                    return
+                tree = [proc, *proc.children(recursive=True)]
             except psutil.NoSuchProcess:
+                return
+            total = 0
+            for process in tree:
+                try:
+                    total += process.memory_info().rss
+                except psutil.Error as exc:  # it ended since the listing
+                    logger.debug("not measured: %s", exc)
+            if total > limit_bytes:
+                killed_flag[0] = True  # before the kill: a reader woken by it checks this
+                for process in tree:
+                    try:
+                        process.kill()
+                    except psutil.Error as exc:
+                        logger.debug("not killed: %s", exc)
                 return
     except Exception:
         pass

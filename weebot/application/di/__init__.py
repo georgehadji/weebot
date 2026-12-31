@@ -171,7 +171,6 @@ class Container(
         self.register(SteeringPort, self._create_steering)
         self.register(HarnessConfig, self._create_harness_config)
         self.register("personality", self._create_personality)
-        self.register("structured_logger", lambda: self._create_structured_logger())
         from weebot.application.services.audit_service import AuditService
 
         self.register(AuditService, lambda: self._create_audit_service())

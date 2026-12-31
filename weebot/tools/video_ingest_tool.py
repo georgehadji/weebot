@@ -18,8 +18,10 @@ Dependencies
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+from pathlib import Path
 from typing import Any, ClassVar
 from weebot.domain.models.output_trust import OutputTrust
 
@@ -27,6 +29,8 @@ from pydantic import PrivateAttr
 
 from weebot.application.ports.tool_repository_port import ToolRepositoryPort
 from weebot.tools.base import BaseTool, ToolResult
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Optional dependency — imported at module level for testability
@@ -342,26 +346,34 @@ class VideoIngestTool(BaseTool):
         except ValueError as exc:
             return ToolResult(output="", error=str(exc))
 
-        # Count already-written lines so we can resume after a crash.
-        skipped = 0
+        # Resume by note id: rows come newest first, so a line count cannot say which are done.
         import asyncio
 
         try:
-            lines = await asyncio.to_thread(
-                lambda: [line for line in open(output_path, encoding="utf-8") if line.strip()]
-            )
-            skipped = len(lines)
+            written = await asyncio.to_thread(Path(output_path).read_text, encoding="utf-8")
         except FileNotFoundError:
-            skipped = 0
-        except OSError:
-            skipped = 0
+            logger.debug("export_jsonl: %s is new", output_path)
+            written = ""
+
+        done: set[str] = set()
+        for line in written.split("\n"):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError as exc:  # cut short by a crash: that note is written again
+                logger.warning("export_jsonl: unreadable line in %s: %s", output_path, exc)
+                continue
+            if isinstance(record, dict):
+                done.add(str(record.get("id", "")))
 
         # Fetch notes for this project
         rows = await self._repo.list_notes(project_id=project_id, limit=10_000)
         # Keep only video-sourced notes (tagged "video")
         video_rows = [r for r in rows if "video" in r.get("tags", "")]
 
-        to_write = video_rows[skipped:]
+        to_write = [r for r in video_rows if str(r.get("id", "")) not in done]
+        skipped = len(video_rows) - len(to_write)
 
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
 
@@ -369,6 +381,8 @@ class VideoIngestTool(BaseTool):
         import aiofiles
 
         async with aiofiles.open(output_path, "a", encoding="utf-8") as fh:
+            if written and not written.endswith("\n"):
+                await fh.write("\n")  # do not glue a record onto a cut-off line
             for row in to_write:
                 line = json.dumps(
                     {

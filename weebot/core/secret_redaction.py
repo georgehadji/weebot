@@ -27,6 +27,10 @@ from weebot.config.settings import get_settings
 SECRET_KEYS: tuple[str, ...] = (
     "password", "passwd", "pwd", "secret", "token",
     r"api[_-]?key", "apikey", r"api[_-]?secret",
+    # DA-20: `SECRET_KEY`, `AWS_SECRET_ACCESS_KEY`, `SECRET_KEY_BASE`. Named suffixes only:
+    # any suffix would blank `token_limit: 4096`.
+    r"secret[_-]?key", r"secret[_-]?access[_-]?key", r"secret[_-]?key[_-]?base", r"token[_-]?key",
+    r"private[_-]?key", r"access[_-]?key",
 )
 # key, then `:` or `=`, then a value; the key may be quoted (`"password": ...` in JSON) and
 # so may the value, which then runs to its closing quote and may hold spaces.

@@ -17,6 +17,7 @@ Application layer must not touch Path/open() directly).
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 
 from weebot.application.ports.file_storage_port import FileStoragePort
@@ -37,7 +38,14 @@ _log = logging.getLogger(__name__)
 _WRITE_TOOLS = frozenset({"file_editor", "edit_file", "write_file", "create_file"})
 _SHELL_TOOLS = SHELL_TOOLS
 _TEST_KEYWORDS = ("pytest", "npm test", "jest", "cargo test", "go test", "python -m pytest")
-_TEST_FAILURE_MARKERS = ("failed", "error", "assertion error", "test failed")
+# A nonzero count, or a runner's own summary wording ("0 failed" does not match).
+_FAILURE_COUNT = re.compile(r"(?i)\b[1-9]\d* (?:failed|failing|errors?)\b|\btest failed\b")
+# Lines that mark a failure even when a pipe cut the counts off and hid the exit status.
+_FAILURE_LINE = re.compile(
+    r"(?m)^(?:FAIL(?:ED)?\b|--- FAIL|npm (?:ERR!|error)|error(?:\[E\d+\])?:|INTERNALERROR"
+    r"|ERROR: (?:file or directory|not found|usage)|ERROR \S+\.py)"
+    r"|ERROR collecting |while loading conftest|=+ (?:FAILURES|ERRORS) =+|::\S+ (?:FAILED|ERROR)\b"
+)
 _IMAGE_TOOLS = frozenset({"image_gen", "image_generator", "generate_image"})
 _IMAGE_QUALITY_MIN_BYTES = 10_000  # real photos are typically 50 KB+
 
@@ -204,23 +212,33 @@ class StepEvidenceAuditor(StepAuditPort):
         return violations
 
     def _gate_test_output(self, events: Sequence[ToolEvent]) -> list[Violation]:
-        """Gate B: test commands with failure markers in their output."""
+        """Gate B: the last run of each test command must not have failed.
+
+        A run failed if the shell reported an error (nonzero exit) or its output
+        counts or names a failure, which a pipe or ``|| true`` can hide behind exit 0.
+        A later run of the same command supersedes the earlier ones.
+
+        shortcut: a passing run that itself prints "2 errors" is still flagged;
+        parse per-runner summaries if that shows up.
+        """
+        last_runs: dict[tuple[str, str], ToolEvent] = {}
         for event in events:
-            if event.tool_name not in _SHELL_TOOLS:
+            if event.tool_name not in _SHELL_TOOLS or event.result is None:
                 continue
-            cmd = str((event.function_args or {}).get("command", "")).lower()
-            if not any(kw in cmd for kw in _TEST_KEYWORDS):
+            args = event.function_args or {}
+            cmd = " ".join(str(args.get("command", "")).split())
+            if not any(kw in cmd.lower() for kw in _TEST_KEYWORDS):
                 continue
-            result = (event.result or "").lower()
-            # NOTE: a prior version of this gate (verifying.py) skipped
-            # whenever "passed" appeared anywhere in the output — but real
-            # pytest summaries read "N passed, M failed" together, which
-            # made the gate inert for the mixed-result case it exists to
-            # catch. Only "0 failed" (or no failure marker at all) should
-            # skip; any nonzero failure count must trip the gate.
-            if "0 failed" in result:
-                continue
-            if any(marker in result for marker in _TEST_FAILURE_MARKERS):
+            last_runs[(cmd, str(args.get("working_dir") or ""))] = event
+
+        for (cmd, _), event in last_runs.items():
+            result = event.result or ""
+            if (
+                event.is_error
+                or result.startswith("ERROR:")
+                or _FAILURE_COUNT.search(result)
+                or _FAILURE_LINE.search(result)
+            ):
                 return [
                     Violation(
                         dimension=AuditDimension.ACCURACY,

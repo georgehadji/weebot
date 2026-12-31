@@ -14,6 +14,7 @@ from weebot.domain.services.session_lessons import (
     session_lessons,
 )
 from weebot.application.flows.states._dead_end import fail_run
+from weebot.application.flows.states._execution_gates import clear_constraint_acks
 from weebot.application.flows.states.base import (
     AgentStatus,
     FlowState,
@@ -245,6 +246,7 @@ class PlanningState(FlowState):
         # Workflow hints from similar past runs go to the FIRST plan, not only the replanner.
         _awm_hints_used = await _awm_hints(context, prompt)
         _plan_t0 = _time.monotonic()
+        await _save_unknown_session(context)
         cmd_result = await context._mediator.send(
             CreatePlanCommand(
                 session_id=context._session.id,
@@ -296,6 +298,7 @@ class PlanningState(FlowState):
             context.set_state(new_state(StateId.SUMMARIZING))
         else:
             context._snapshot_plan()
+            context._session = clear_constraint_acks(context._session)
             # --- DPPM: parallel planning for complex tasks ---
             from weebot.application.agents.parallel_planner import ParallelPlanner
 
@@ -346,6 +349,18 @@ class PlanningState(FlowState):
             else:
 
                 context.set_state(next_state_after_plan())
+
+async def _save_unknown_session(context) -> None:
+    """The plan command looks the session up by id, and a new sub-agent's was never saved."""
+    repo = getattr(context, "_state_repo", None)
+    if repo is None:
+        return
+    try:
+        if await repo.load_session(context._session.id) is None:
+            await repo.save_session(context._session)
+    except Exception as exc:
+        logger.warning("Could not save session %s before planning: %s", context._session.id, exc)
+
 
 async def _awm_hints(context, prompt: str) -> list[str] | None:
     """Generalized steps from the most successful similar past workflow, if any."""

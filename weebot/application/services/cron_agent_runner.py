@@ -125,12 +125,15 @@ class CronAgentRunner:
         # sent to the job's channel as though it were a result. The timeout has
         # to wrap a coroutine that consumes the generator.
         response = ""
+        error = ""
 
         async def _consume() -> None:
-            nonlocal response
+            nonlocal response, error
             async for event in flow.run(full_prompt):
                 if getattr(event, "type", "") == "message":
                     response = getattr(event, "message", "") or response
+                elif getattr(event, "type", "") == "error":
+                    error = getattr(event, "error", "") or error
 
         try:
             await asyncio.wait_for(_consume(), timeout=job.max_runtime_seconds)
@@ -141,4 +144,8 @@ class CronAgentRunner:
             response = f"⚠️ Cron job failed: {exc}"
             logger.error("Cron job %s failed: %s", job.id, exc)
 
+        # A flow reports some failures as events only; a run that answered nothing failed.
+        if not response and error:
+            logger.error("Cron job %s failed: %s", job.id, error)
+            return f"⚠️ Cron job failed: {error}"
         return response or "(no output)"

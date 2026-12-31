@@ -421,7 +421,7 @@ ruff_violations = 572
 # di/_learning.py for the session lessons feature. Baseline corrected during
 # defect hunt V7.1 Wave 0 (the plan draft cited 43, but the baseline commit
 # 86289a08 includes the feature, so actual baseline is 44).
-string_di_keys = 44
+string_di_keys = 43
 
 # weebot-ui debt, counted by scripts/lint_ui_debt.py (plan: tasks/specs/ui_ux_remediation_plan.md).
 # Targets: orientation 0, tiny text 0, vh 0, main 1 (one landmark per page), static onClick 0,
