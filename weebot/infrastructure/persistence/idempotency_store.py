@@ -46,9 +46,9 @@ class SQLiteIdempotencyStore(IdempotencyPort):
             ).fetchone()
         return row[0] if row else None
 
-    def _put(self, key: str, principal: str, run_id: str) -> str:
+    def _put(self, key: str, principal: str, run_id: str) -> tuple[str, bool]:
         with closing(self._connect()) as conn, conn:
-            conn.execute(
+            cursor = conn.execute(
                 "INSERT OR IGNORE INTO api_idempotency VALUES (?, ?, ?, ?)",
                 (key, principal, run_id, datetime.now(UTC).isoformat()),
             )
@@ -56,7 +56,7 @@ class SQLiteIdempotencyStore(IdempotencyPort):
                 "SELECT run_id FROM api_idempotency WHERE key = ? AND principal = ?",
                 (key, principal),
             ).fetchone()
-        return row[0]
+        return row[0], cursor.rowcount == 1
 
     def _forget(self, key: str, principal: str) -> None:
         with closing(self._connect()) as conn, conn:
@@ -70,5 +70,5 @@ class SQLiteIdempotencyStore(IdempotencyPort):
     async def get(self, key: str, principal: str) -> str | None:
         return await asyncio.to_thread(self._get, key, principal)
 
-    async def put(self, key: str, principal: str, run_id: str) -> str:
+    async def put(self, key: str, principal: str, run_id: str) -> tuple[str, bool]:
         return await asyncio.to_thread(self._put, key, principal, run_id)

@@ -9,6 +9,7 @@ as a universal safety net.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -64,6 +65,9 @@ class DirectOrFallbackAdapter(LLMPort):
         self._secondary = secondary
         self._label = primary_label
         self._model_prefix = model_prefix  # e.g. "x-ai/" — stripped when forwarding to primary
+        # Seconds the direct call may take before the fallback gets its turn. Must be below
+        # the caller's own timeout, which would otherwise cancel both. None: no limit.
+        self.primary_timeout: float | None = None
         self._rebuild_breaker()
 
     def _rebuild_breaker(self) -> None:
@@ -170,7 +174,10 @@ class DirectOrFallbackAdapter(LLMPort):
         if native:
             primary_kwargs["model"] = native
         try:
-            result = await self._primary.chat(**primary_kwargs)
+            result = await asyncio.wait_for(
+                self._primary.chat(**primary_kwargs),
+                timeout=self.primary_timeout if self._secondary_has_key else None,
+            )
             await self._breaker.record_success("primary")
             if model:
                 # The native answer carries a bare id; price and log the id that was asked for.

@@ -411,7 +411,7 @@ functions_over_nesting_6 = 2
 # 587 -> 586 with the AUTO execution-mode branch: one violation removed.
 # 575 -> 573 with the compression pipeline (H9): token_budget_monitor.py removed.
 # 573 -> 572 with the December 2026 defect hunt (the unused `trigger` above).
-ruff_violations = 571
+ruff_violations = 570
 
 # Container bindings registered under a string literal (untyped at every use).
 # 45 when added; llm_pool and session_cost_meter moved to Key[T] constants in
@@ -422,7 +422,7 @@ ruff_violations = 571
 # di/_learning.py for the session lessons feature. Baseline corrected during
 # defect hunt V7.1 Wave 0 (the plan draft cited 43, but the baseline commit
 # 86289a08 includes the feature, so actual baseline is 44).
-string_di_keys = 44
+string_di_keys = 43
 
 # weebot-ui debt, counted by scripts/lint_ui_debt.py (plan: tasks/specs/ui_ux_remediation_plan.md).
 # Targets: orientation 0, tiny text 0, vh 0, main 1 (one landmark per page), static onClick 0,

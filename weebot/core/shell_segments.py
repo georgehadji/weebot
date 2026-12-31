@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from enum import Enum
 
@@ -139,27 +140,100 @@ def split_segments(command: str, *, syntax: SegmentSyntax = SegmentSyntax.SHELL)
     separators = ";&|\r\n" if syntax is SegmentSyntax.SHELL else ";&|"
     segments: list[str] = []
     buf: list[str] = []
-    quote: str | None = None
-    i = 0
-    while i < len(command):
-        ch = command[i]
-        if quote is not None:
+    state: str | None = None
+    escaped_quote = False
+    skip_to = 0
+    for i, ch, state in _scan(command):
+        if i < skip_to:
+            continue
+        if state in ("'", '"') or ch not in separators:
             buf.append(ch)
-            if ch == quote:
-                quote = None
-        elif ch in "'\"":
-            quote = ch
-            buf.append(ch)
-        elif ch in separators:
+            escaped_quote |= state is None and command[i : i + 2] in ('\\"', "\\'")
+        else:
             segments.append("".join(buf))
             buf = []
             if command[i : i + 2] in ("&&", "||"):
-                i += 1
-        else:
-            buf.append(ch)
-        i += 1
+                skip_to = i + 2
     segments.append("".join(buf))
-    return [s.strip() for s in segments if s.strip()]
+    found = [s.strip() for s in segments if s.strip()]
+    # When the quoting cannot be trusted (unterminated, a bash `\"`, a curly quote PowerShell
+    # reads as a quote, a quote inside a here-string), also judge every piece a split that
+    # ignores quotes gives: a command cannot hide behind them. This only ever asks more.
+    if syntax is SegmentSyntax.SHELL and (
+        state in ("'", '"')
+        or escaped_quote
+        or _CURLY.search(command)
+        or any(m[1] in m[2] for m in _HERE_STRING.finditer(command))
+    ):
+        found += [
+            s.strip() for s in re.split(r"[;&|\r\n]+", command)
+            if s.strip() and s.strip() not in found
+        ]
+    return found
+
+
+_CURLY_QUOTES = {0x2018: 39, 0x2019: 39, 0x201A: 39, 0x201B: 39, 0x201C: 34, 0x201D: 34, 0x201E: 34}
+_CURLY = re.compile("[\u2018-\u201e]")
+_HERE_STRING = re.compile(r"""@(["'])[ \t]*\r?\n(.*?)\r?\n\1@""", re.S)
+
+
+def _scan(text: str) -> Iterator[tuple[int, str, str | None]]:
+    """(index, char, state after it) for each character of a shell command.
+
+    The state is ``'`` or ``"`` inside quotes, ``#`` or ``<#`` inside a comment, else None.
+    A quote inside a comment opens nothing, and neither does a backtick-escaped one.
+    """
+    state: str | None = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        step = 1
+        if state in ("'", '"'):
+            if state == '"' and ch == "`" and text[i + 1 : i + 2] in ('"', "`"):
+                step = 2
+            elif ch == state:
+                state = None
+        else:
+            if state == "#" and ch in "\r\n":
+                state = None
+            elif state == "<#":
+                if text.startswith("#>", i):
+                    state, step = None, 2
+            elif state is None:
+                state, step = _open_state(text, i)
+        for at in range(i, min(i + step, len(text))):
+            yield at, text[at], state
+        i += step
+
+
+def _open_state(text: str, i: int) -> tuple[str | None, int]:
+    """(state, characters consumed) for the character at *i*, outside quotes and comments."""
+    ch = text[i]
+    if ch == "`" and text[i + 1 : i + 2] in ('"', "'", "#", "`", " ", "\t"):
+        return None, 2
+    if ch in "'\"":
+        return ch, 1
+    # Mid-word `#` and `<#` open no comment: what follows them still runs.
+    if i == 0 or (text[i - 1] in " \t\r\n;|&(){}" and text[i - 2 : i - 1] != "`"):
+        if text.startswith("<#", i):
+            return "<#", 2
+        if ch == "#":
+            return "#", 1
+    return None, 1
+
+
+def opens_a_group(text: str) -> bool:
+    """True when the shell would run something nested in *text*: ``(``, ``@(``, ``{`` outside
+    quotes and comments, or ``$(`` inside double quotes. Quoting it cannot follow counts too.
+    """
+    text = text.translate(_CURLY_QUOTES)
+    state: str | None = None
+    for i, ch, state in _scan(text):
+        if state is None and (ch in "({" or text[i : i + 2] in ('\\"', "\\'")):
+            return True
+        if state == '"' and text[i : i + 2] == "$(":
+            return True
+    return state not in (None, "#")  # unterminated
 
 
 _ASSIGN = re.compile(r"^\$(\w+)\s*=\s*(.*)$", re.S)

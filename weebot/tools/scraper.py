@@ -11,6 +11,7 @@ import asyncio
 
 from pydantic import PrivateAttr
 
+from weebot.core.process_lifecycle import communicate_or_kill
 from weebot.tools.base import BaseTool, ToolResult
 from weebot.config.tool_config import ToolConfig, require_setting, resolve_setting
 
@@ -27,6 +28,8 @@ class ScraperTool(BaseTool):
     output_trust: ClassVar[OutputTrust] = OutputTrust.EXTERNAL
 
     _tool_config: ToolConfig | None = PrivateAttr(default=None)
+    # Room for all three methods, docker-compose included.
+    default_timeout_seconds: int = 300
 
     def set_config(self, config: ToolConfig) -> None:
         """Inject a ToolConfig (Spacescraper endpoint/creds) via the tool registry."""
@@ -87,8 +90,9 @@ class ScraperTool(BaseTool):
                 cwd=cwd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
             )
-            stdout, stderr = await process.communicate()
+            stdout, stderr = await communicate_or_kill(process, self.default_timeout_seconds)
 
             if process.returncode != 0:
                 err_msg = (
@@ -120,8 +124,9 @@ class ScraperTool(BaseTool):
                 cwd=require_setting(scraper_dir, "SCRAPER_DIR", "the Scraper docker-compose"),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
             )
-            stdout, stderr = await process.communicate()
+            stdout, stderr = await communicate_or_kill(process, self.default_timeout_seconds)
             if process.returncode != 0:
                 err_msg = (
                     stderr.decode(errors="ignore").strip() or stdout.decode(errors="ignore").strip()

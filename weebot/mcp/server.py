@@ -236,6 +236,10 @@ class WeebotMCPServer:
                 "authentication. Set WEEBOT_MCP_API_KEY (or pass api_key=) to enable a "
                 "token verifier, or bind a loopback address."
             )
+        if self._mcp.settings.host not in _LOOPBACK_HOSTS:
+            # FastMCP chose a localhost-only Host check for the constructor's address, and
+            # would answer 421 to every remote client. The bearer key guards this bind.
+            self._mcp.settings.transport_security = None
         await self._mcp.run_sse_async()
 
     # ------------------------------------------------------------------

@@ -188,6 +188,10 @@ class AdapterFactory:
             inner_adapter, timeout=timeout, sdk_max_retries=0, model_fallback=False
         )
 
+        # A direct provider that never answers must leave the fallback half the budget.
+        if isinstance(inner_adapter, DirectOrFallbackAdapter):
+            inner_adapter.primary_timeout = timeout / 2
+
         # Conditionally wrap with prompt-caching adapter (Anthropic-only).
         # Injects cache_control breakpoints for Anthropic prompt caching
         # when enabled + model supports it.

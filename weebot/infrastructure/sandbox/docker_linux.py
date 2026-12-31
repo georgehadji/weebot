@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 import shutil
+import uuid
 from pathlib import Path, PurePath, PurePosixPath
 from typing import Any
 
@@ -186,6 +187,7 @@ class DockerLinuxSandbox(SandboxPort):
         env: dict[str, str] | None = None,
         memory_limit_mb: int | None = None,
         proxied: bool = False,
+        name: str | None = None,
     ) -> list[str]:
         """Build the docker run command with all options.
 
@@ -220,6 +222,8 @@ class DockerLinuxSandbox(SandboxPort):
             "-e",
             f"PIP_CACHE_DIR={self.CONTAINER_PIP_CACHE}",
         ]
+        if name:
+            docker_cmd += ["--name", name]
         workspace = self._config.workspace_dir
         if workspace is not None:
             output = Path(workspace) / "Output"
@@ -266,6 +270,24 @@ class DockerLinuxSandbox(SandboxPort):
         docker_cmd.extend(command)
 
         return docker_cmd
+
+    async def _abort(self, proc: asyncio.subprocess.Process, name: str) -> None:
+        """Stop a run: the daemon keeps the container going after its client is killed."""
+        with contextlib.suppress(OSError):  # the client already ended
+            proc.kill()
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=5.0)
+            remove = await asyncio.create_subprocess_exec(
+                self._docker_path,
+                "rm",
+                "-f",  # kills a running container, also removes one not started yet
+                name,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await asyncio.wait_for(remove.wait(), timeout=10.0)
+        except Exception as exc:
+            logger.warning("container %s could not be removed: %r", name, exc)
 
     async def execute(
         self,
@@ -334,14 +356,22 @@ class DockerLinuxSandbox(SandboxPort):
                 if hosts is not None:
                     merged_env.update(await stack.enter_async_context(self._sidecar().lease(hosts)))
                 # Build docker command (image resolved lazily)
+                name = f"weebot-run-{uuid.uuid4().hex[:12]}"
                 docker_command = await self._build_docker_command(
-                    command, cwd, merged_env, memory_limit_mb, proxied=hosts is not None
+                    command, cwd, merged_env, memory_limit_mb, proxied=hosts is not None, name=name
                 )
                 proc = await asyncio.create_subprocess_exec(
                     *docker_command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
                 )
 
-                stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+                try:
+                    stdout_b, stderr_b = await asyncio.wait_for(
+                        proc.communicate(), timeout=timeout
+                    )
+                except BaseException:  # timeout, cancel, or a failed read
+                    logger.debug("docker run did not finish; removing %s", name)
+                    await self._abort(proc, name)
+                    raise
         except EgressProxyError as e:
             # Fail closed: never run the call on an open network instead.
             return SandboxResult(
@@ -353,8 +383,7 @@ class DockerLinuxSandbox(SandboxPort):
             )
 
         except TimeoutError:
-            # Try to kill the container if it timed out
-            # Note: The container should auto-remove due to --rm
+            logger.debug("docker run timed out after %.0fs", timeout)
             return SandboxResult(
                 stdout="",
                 stderr=f"Container killed after {timeout:.0f}s timeout.",

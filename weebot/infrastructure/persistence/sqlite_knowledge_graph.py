@@ -333,10 +333,24 @@ class SQLiteKnowledgeGraph(KnowledgeGraphPort):
         nodes: list[dict[str, Any]] = []
         edges: list[dict[str, Any]] = []
 
+        # Node columns are prefixed so they do not collide with the edge's.
+        node_cols = ", ".join(
+            f"n.{c} AS n_{c}"
+            for c in (
+                "id",
+                "label",
+                "name",
+                "properties",
+                "created_at",
+                "source_session_id",
+                "version",
+            )
+        )
+
         with self._get_conn() as conn:
             # Outgoing edges
             outgoing = conn.execute(
-                """SELECT e.*, n.id as nid, n.label, n.name, n.properties
+                f"""SELECT e.*, {node_cols}
                    FROM kg_edges e
                    JOIN kg_nodes n ON e.target_id = n.id
                    WHERE e.source_id = ?""",
@@ -344,13 +358,13 @@ class SQLiteKnowledgeGraph(KnowledgeGraphPort):
             ).fetchall()
 
             for row in outgoing:
-                edges.append(dict(row))
-                node = self._row_to_node(row)
+                edges.append({k: v for k, v in dict(row).items() if not k.startswith("n_")})
+                node = self._row_to_node(row, prefix="n")
                 nodes.append(node.model_dump())
 
             # Incoming edges
             incoming = conn.execute(
-                """SELECT e.*, n.id as nid, n.label, n.name, n.properties
+                f"""SELECT e.*, {node_cols}
                    FROM kg_edges e
                    JOIN kg_nodes n ON e.source_id = n.id
                    WHERE e.target_id = ?""",
@@ -358,7 +372,7 @@ class SQLiteKnowledgeGraph(KnowledgeGraphPort):
             ).fetchall()
 
             for row in incoming:
-                edges.append(dict(row))
+                edges.append({k: v for k, v in dict(row).items() if not k.startswith("n_")})
                 node = self._row_to_node(row, prefix="n")
                 nodes.append(node.model_dump())
 
@@ -763,7 +777,7 @@ class SQLiteKnowledgeGraph(KnowledgeGraphPort):
 
         def col(name: str) -> Any:
             key = f"{prefix}_{name}" if prefix else name
-            return row[key] if key in row.keys() else row.get(name)
+            return row[key] if key in row.keys() else None
 
         return KnowledgeNode(
             id=col("id"),

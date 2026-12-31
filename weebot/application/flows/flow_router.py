@@ -160,9 +160,9 @@ def _answer_user_gate(
     # it must not survive into its replacement. Step ids are positional (`step-N`, planner.py),
     # so a re-planned step-3 would inherit the old step-3's ack and skip the very gate the user
     # just refused.
-    for key in list(updated.context.facts):
-        if key.startswith("constraint_gate_ack:"):
-            updated = updated.set_fact(key, False)
+    from weebot.application.flows.states._execution_gates import clear_constraint_acks
+
+    updated = clear_constraint_acks(updated)
     # Declining must not disarm the mail gate either. The fetched message is still in the
     # transcript and is about to be handed to the planner, so whatever the new plan does with
     # it has to be gated again. The gate cleared this flag before pausing, which is right for

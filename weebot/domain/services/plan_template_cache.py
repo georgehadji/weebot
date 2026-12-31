@@ -108,16 +108,21 @@ def compute_task_hash(task_description: str) -> str:
     Normalises whitespace, lowercases, and removes stopwords before
     hashing so that minor wording differences don't produce different hashes.
     """
-    cleaned = re.sub(r"[^a-z0-9\s]", "", task_description.lower())
-    tokens = [t for t in cleaned.split() if t not in _STOPWORDS and len(t) > 2]
-    normalised = " ".join(tokens)
+    # Nothing significant left (all stopwords, symbols): hash the text itself, so
+    # unrelated tasks do not share the hash of "".
+    normalised = " ".join(_words(task_description)) or " ".join(task_description.lower().split())
     return hashlib.sha256(normalised.encode()).hexdigest()[:16]
 
 
 def tokenize(text: str) -> set[str]:
     """Tokenize text into a set of significant words for similarity matching."""
-    cleaned = re.sub(r"[^a-z0-9\s]", "", text.lower())
-    return {t for t in cleaned.split() if t not in _STOPWORDS and len(t) > 2}
+    return set(_words(text))
+
+
+def _words(text: str) -> list[str]:
+    """Significant words in any script. The length filter is for English filler only."""
+    cleaned = re.sub(r"[^\w\s]|_", "", text.lower())
+    return [t for t in cleaned.split() if t not in _STOPWORDS and (len(t) > 2 or not t.isascii())]
 
 
 def jaccard_similarity(a: set[str], b: set[str]) -> float:

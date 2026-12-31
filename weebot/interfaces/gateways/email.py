@@ -37,7 +37,8 @@ logger = logging.getLogger(__name__)
 # Senders never processed, even if allowlisted — replying to these risks an
 # infinite autoresponder loop between weebot and another automated system.
 _AUTOMATED_SENDER_MARKERS = ("mailer-daemon", "no-reply", "noreply", "postmaster")
-_DKIM_PASS_DOMAIN = re.compile(r"dkim=pass[^;]*?header\.[di]=@?([\w.-]+)")
+# Quoted strings and comments carry sender-supplied text and may contain ";".
+_QUOTED_OR_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"|\([^()]*\)')
 # Receiving servers whose Authentication-Results id is not their IMAP host.
 _KNOWN_AUTHSERV_IDS: dict[str, tuple[str, ...]] = {"imap.gmail.com": ("mx.google.com",)}
 
@@ -60,6 +61,15 @@ def _authserv_id(header: object) -> str:
     return head[0].lower() if head else ""
 
 
+def _results(header: str) -> list[tuple[str, dict[str, str]]]:
+    """``(method=result, properties)`` for each result in an Authentication-Results header."""
+    found = 1
+    while found:  # repeats for nested comments
+        header, found = _QUOTED_OR_COMMENT.subn(" ", header)
+    parts = (p.split() for p in header.split(";")[1:])
+    return [(p[0], dict(t.split("=", 1) for t in p[1:] if "=" in t)) for p in parts if p]
+
+
 def _sender_address(parsed) -> str:
     """The one address in ``From``, or "" when there is not exactly one.
 
@@ -79,7 +89,8 @@ def _sender_authenticated(parsed, sender: str, trusted_ids: frozenset[str]) -> b
     ``From`` alone is forgeable, and so is an ``Authentication-Results`` header: a
     sender can write its own, which is the topmost one when the receiving server adds
     none. Only the topmost header whose authserv-id is in *trusted_ids* counts (plan
-    S5): DMARC pass for the domain, or a DKIM pass whose signing domain aligns.
+    S5): DMARC pass for the domain, or a DKIM pass whose signing domain aligns. A
+    DMARC fail overrides any DKIM pass.
     """
     domain = sender.rsplit("@", 1)[-1].strip().lower()
     results = parsed.get_all("Authentication-Results") or []
@@ -93,10 +104,18 @@ def _sender_authenticated(parsed, sender: str, trusted_ids: frozenset[str]) -> b
         )
     if not domain or not ours:
         return False
-    top = ours[0]
-    if re.search(rf"dmarc=pass[^;]*header\.from={re.escape(domain)}\b", top):
-        return True
-    return any(d == domain or d.endswith("." + domain) for d in _DKIM_PASS_DOMAIN.findall(top))
+    verdicts = _results(ours[0])
+    if any(verdict == "dmarc=fail" for verdict, _ in verdicts):
+        return False
+    for verdict, props in verdicts:
+        if verdict == "dmarc=pass" and props.get("header.from") == domain:
+            return True
+        if verdict == "dkim=pass":
+            # header.i is an identity (local@domain): only what follows the last "@" counts.
+            signer = props.get("header.d") or props.get("header.i", "").rpartition("@")[2]
+            if signer == domain or signer.endswith("." + domain):
+                return True
+    return False
 
 
 def _decode_text(part: email.message.Message, payload: bytes) -> str:

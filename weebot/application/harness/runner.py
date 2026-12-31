@@ -23,8 +23,8 @@ from weebot.application.harness.scorer import TaskScorer
 
 logger = logging.getLogger(__name__)
 
-# The executor swaps any step reply under 20 characters for this text (classify_reply), so a
-# short final answer such as "42" survives only as the preceding ThoughtEvent.
+# The executor swaps an empty or bare-acknowledgement reply for this text (classify_reply), so
+# a final answer such as "OK" survives only as the preceding ThoughtEvent.
 _FILLER_REPLY = "Step completed. Continuing to the next plan step."
 
 
@@ -214,9 +214,9 @@ class BenchmarkRunner:
             passed=result.passed,
             failure_modes=["benchmark_failure"] if not result.passed else [],
             success_patterns=["benchmark_pass"] if result.passed else [],
-            tool_call_count=0,
-            total_tokens=0,
-            total_cost=0.0,
+            tool_call_count=result.metrics.tool_calls,
+            total_tokens=result.metrics.total_tokens,
+            total_cost=result.metrics.cost_usd,
             trajectory_text=result.answer or "",
             answer=result.answer,
             expected_answer=expected,

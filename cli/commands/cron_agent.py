@@ -109,6 +109,18 @@ def cron_create(
             )
             return
 
+    # The scheduler loads the job with this parser; refuse here what it would refuse there.
+    from apscheduler.triggers.cron import CronTrigger
+
+    from weebot.scheduling.scheduler import _parse_cron_expression
+
+    try:
+        CronTrigger(**_parse_cron_expression(schedule))
+    except ValueError as exc:
+        logger.warning("Rejected cron schedule %r: %s", schedule, exc)
+        console.print(f"[red]Invalid schedule {schedule!r}: {exc}[/red]")
+        return
+
     # Parse skills and toolsets
     skill_list = [s.strip() for s in skills.split(",")] if skills else []
     toolset_list = [t.strip() for t in toolsets.split(",")] if toolsets else ["automation"]

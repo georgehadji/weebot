@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 
 # Pre-compiled regex for ${var} substitution inside composite argument templates.
 _VAR_PATTERN = re.compile(r"\$\{(\w+)\}")
+# Tools whose arguments are run as code: their arguments must be fixed literals.
+_CODE_TOOLS = frozenset({"bash", "python_execute"})
 
 
 class CompositeToolExecutor:
@@ -49,6 +51,24 @@ class CompositeToolExecutor:
         runtime_args = runtime_args or {}
         sub_results: list[dict[str, Any]] = []
 
+        # Checked before any step runs, so a refused composite has no side effects.
+        for step in spec.sub_tools:
+            if step.tool_name in _CODE_TOOLS and (
+                any("${" in str(v) for v in step.arguments.values())
+                or runtime_args.keys() & step.arguments.keys()
+            ):
+                logger.error(
+                    "Composite %s refused: step %s would substitute text into code",
+                    spec.name,
+                    step.tool_name,
+                )
+                return CompositeResult(
+                    success=False,
+                    summary=f"Composite {spec.name} refused: variables in {step.tool_name} code",
+                    sub_results=[],
+                    aborted_after_failure=False,
+                )
+
         for step in spec.sub_tools:
             handler = self._dispatcher.get(step.tool_name)
             if handler is None:
@@ -63,12 +83,13 @@ class CompositeToolExecutor:
                     aborted_after_failure=False,
                 )
 
-            args = dict(step.arguments)
+            # Templates first: a caller's value is never scanned for ${...}.
+            args = self._resolve_args(step.arguments)
             args.update({k: v for k, v in runtime_args.items() if k in args})
-            args = self._resolve_args(args)
             try:
                 raw = await handler(**args)
             except Exception as exc:  # pragma: no cover - defensive
+                logger.warning("Composite step %s raised: %s", step.tool_name, exc)
                 raw = _ErrorLike(str(exc))
 
             result = _as_result_like(raw)
@@ -117,9 +138,12 @@ class CompositeToolExecutor:
     def _build_summary(sub_results: list[dict[str, Any]]) -> str:
         """Build a concise human-readable summary of sub-tool results."""
         lines = []
-        for result in sub_results:
+        for index, result in enumerate(sub_results, 1):
             prefix = "✓" if result["success"] else "✗"
-            output = (result.get("output") or "")[:200]
+            output = result.get("output") or result.get("error") or ""
+            # The last step is the answer and is returned whole; earlier ones are context.
+            if index < len(sub_results):
+                output = output[:200]
             lines.append(f"{prefix} {result['tool']}: {output}")
         return "\n".join(lines)
 
@@ -136,9 +160,12 @@ class _ErrorLike:
 def _as_result_like(obj: Any) -> CompositeToolResultLike:
     """Coerce *obj* into the minimal result-like protocol.
 
-    Supports plain dicts (MCP-style error content), objects with ``is_error``,
-    and string outputs.
+    Supports MCP ``CallToolResult``, plain dicts (MCP-style error content),
+    objects with ``is_error``, and string outputs.
     """
+    if hasattr(obj, "isError"):
+        obj = obj.model_dump()
+
     if isinstance(obj, dict):
         is_error = bool(obj.get("isError") or obj.get("is_error"))
         content = obj.get("content", [])
@@ -148,7 +175,7 @@ def _as_result_like(obj: Any) -> CompositeToolResultLike:
         elif isinstance(content, str):
             text = content
         output = text if not is_error else ""
-        error = text if is_error else obj.get("error")
+        error = (text or "tool reported an error") if is_error else obj.get("error")
         return _ResultLike(output=output, error=error)
 
     if hasattr(obj, "is_error"):

@@ -21,6 +21,19 @@ logger = logging.getLogger(__name__)
 # `key=value`, `key: value` and the JSON `"key": "value"` forms go through
 # `secret_redaction.redact_key_values`, the one home for the key list (audit F28).
 _CREDENTIAL_PATTERNS: list[tuple[re.Pattern, str]] = [
+    # PEM private keys, any type: to the END line, or, when the output was cut off, over the
+    # base64 lines that follow the header. A header alone (source code) is left as it is.
+    (
+        re.compile(
+            r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
+            r"(?:.*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
+            r"|(?:(?:\s|\\[rn])+(?:[\w-]+: [^\r\n\\]*|[A-Za-z0-9+/=]{16,}))+)",
+            re.DOTALL,
+        ),
+        "***REDACTED-PRIVATE-KEY***",
+    ),
+    # GitHub fine-grained tokens.
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), "***REDACTED-GITHUB-TOKEN***"),
     # OpenAI / Anthropic key patterns (sk-..., sk-ant-...)
     (re.compile(r"(sk-[a-zA-Z0-9_-]{20,})"), "***REDACTED-API-KEY***"),
     # JWT tokens (eyJ...). The per-segment minimum used to be 20, which made

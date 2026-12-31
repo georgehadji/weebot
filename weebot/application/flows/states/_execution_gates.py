@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from weebot.application.flows.plan_act_flow import PlanActFlow
     from weebot.application.flows.states.executing import ExecutingState
     from weebot.domain.models.plan import Step
+    from weebot.domain.models.session import Session
 
 logger = logging.getLogger(__name__)
 
@@ -140,6 +141,17 @@ async def _inbound_mail_gate(context: PlanActFlow) -> AgentEvent | None:
     )
 
 
+_CONSTRAINT_ACK = "constraint_gate_ack:"
+
+
+def clear_constraint_acks(session: Session) -> Session:
+    """Forget constraint approvals: step ids are positional, so a new plan reuses them."""
+    for key in list(session.context.facts):
+        if key.startswith(_CONSTRAINT_ACK):
+            session = session.set_fact(key, False)
+    return session
+
+
 async def _constraint_gate(
     state: ExecutingState, context: PlanActFlow, step: Step, prompt: str
 ) -> AgentEvent | None:
@@ -150,7 +162,7 @@ async def _constraint_gate(
     """
     from weebot.application.flows.collaborators.user_pause import pause_for_user
 
-    ack_key = f"constraint_gate_ack:{step.id}"
+    ack_key = f"{_CONSTRAINT_ACK}{step.id}"
     violations = (
         []
         if context._session.get_fact(ack_key)

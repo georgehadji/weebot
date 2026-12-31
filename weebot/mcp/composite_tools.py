@@ -14,7 +14,7 @@ DEFAULT_COMPOSITE_TOOLS: list[CompositeToolSpec] = [
     CompositeToolSpec(
         name="analyze_and_edit",
         description=(
-            "Analyze a file, run a syntax check, and apply a targeted edit. "
+            "View a file and apply a targeted edit. "
             "Use this when the user asks to fix a bug or refactor a specific file. "
             "Arguments: path (str), old_str (str), new_str (str)."
         ),
@@ -22,15 +22,7 @@ DEFAULT_COMPOSITE_TOOLS: list[CompositeToolSpec] = [
             SubToolCall(
                 tool_name="file_view",
                 arguments={"path": "${path}"},
-                capture_output_as="file_content",
                 description="Read the target file",
-            ),
-            SubToolCall(
-                tool_name="python_execute",
-                arguments={
-                    "code": "import py_compile; py_compile.compile('${path}', doraise=True)"
-                },
-                description="Validate syntax with py_compile",
             ),
             SubToolCall(
                 tool_name="file_str_replace",
@@ -44,7 +36,7 @@ DEFAULT_COMPOSITE_TOOLS: list[CompositeToolSpec] = [
     CompositeToolSpec(
         name="research_and_summarize",
         description=(
-            "Search the web and return a concise summary. "
+            "Search the web and return the results. "
             "Use this when the user asks to research a topic. "
             "Arguments: query (str)."
         ),
@@ -52,20 +44,7 @@ DEFAULT_COMPOSITE_TOOLS: list[CompositeToolSpec] = [
             SubToolCall(
                 tool_name="web_search",
                 arguments={"query": "${query}"},
-                capture_output_as="search_results",
                 description="Search the web",
-            ),
-            SubToolCall(
-                tool_name="python_execute",
-                arguments={
-                    "code": (
-                        "import sys; "
-                        "results = '''${search_results}'''; "
-                        "print('Summary of', len(results.splitlines()), 'lines')"
-                    )
-                },
-                capture_output_as="summary",
-                description="Process search results",
             ),
         ],
         hidden_atomic_tools=["web_search"],

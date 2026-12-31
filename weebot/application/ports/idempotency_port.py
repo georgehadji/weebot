@@ -11,10 +11,11 @@ class IdempotencyPort(ABC):
         """The run id recorded for *key* by *principal* within the TTL, else None."""
 
     @abstractmethod
-    async def put(self, key: str, principal: str, run_id: str) -> str:
-        """Record *run_id* for the key unless one is recorded already; return the winner.
+    async def put(self, key: str, principal: str, run_id: str) -> tuple[str, bool]:
+        """Record *run_id* for the key unless one is recorded already.
 
-        Two requests with one key racing each other get the same run id back.
+        Returns ``(winner, inserted)``. Two requests with one key racing each other get the
+        same run id back, and only one of them gets ``inserted``; that one starts the run.
         """
 
     @abstractmethod

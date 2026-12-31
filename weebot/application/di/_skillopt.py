@@ -239,7 +239,6 @@ class SkillOptMixin:
                 event_bus=self._maybe_get(EventBusPort),
                 mediator=self._maybe_get(Mediator),
                 max_steps=5,
-                logger=self._maybe_get_str("structured_logger"),
                 # `skill compare` turns retrieval off so only its chosen skill is in play.
                 skill_retriever=(
                     self._maybe_get_str("skill_retriever") if skill_retrieval else None
@@ -321,7 +320,6 @@ class SkillOptMixin:
                 event_bus=self._maybe_get(EventBusPort),
                 mediator=self._maybe_get(Mediator),
                 max_steps=5,
-                logger=self._maybe_get_str("structured_logger"),
                 skill_retriever=None,  # transfer eval controls skill content directly
                 skill_distiller=self._maybe_get_str("skill_distiller"),
                 skill_review_gate=self._maybe_get_str("skill_review_gate"),

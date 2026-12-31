@@ -87,12 +87,6 @@ class FactoriesMixin:
         return SQLiteToolRepository()
 
     @staticmethod
-    def _create_structured_logger():
-        from weebot.core.structured_logger import StructuredLogger
-
-        return StructuredLogger("weebot")
-
-    @staticmethod
     def _create_audit_service():
         from weebot.application.services.audit_service import AuditService
 

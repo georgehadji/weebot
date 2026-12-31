@@ -54,6 +54,9 @@ _LOOSEN_MARKERS = re.compile(
     r"go\s+ahead\s+and|you\s+can\s+just|skip\s+(?:the\s+)?confirmation)\b"
 )
 
+# A permission phrase widens only its own sentence or "but" clause, not the whole message.
+_CLAUSE_BREAK = re.compile(r"(?i)(?<=[.!?;])\s+|\n+|,?\s+but\s+")
+
 # (pattern, kind, default direction). Checked in order; first match per
 # sentence wins so more specific patterns should precede general ones.
 _HEURISTIC_PATTERNS: list[tuple[Pattern, ConstraintKind, ConstraintDirection]] = [
@@ -178,13 +181,14 @@ class SessionConstraintExtractor:
     def _extract_heuristic(self, user_text: str, *, turn_index: int) -> ExtractionResult:
         added: list[SessionConstraint] = []
         seen: set[str] = set()
-        direction = (
-            ConstraintDirection.LOOSEN
-            if _LOOSEN_MARKERS.search(user_text)
-            else ConstraintDirection.TIGHTEN
-        )
+        clauses = [
+            (clause, bool(_LOOSEN_MARKERS.search(clause)))
+            for clause in _CLAUSE_BREAK.split(user_text)
+        ]
         for pattern, kind, default_direction in _HEURISTIC_PATTERNS:
-            for match in pattern.finditer(user_text):
+            for match, loosens in (
+                (m, widens) for clause, widens in clauses for m in pattern.finditer(clause)
+            ):
                 text = match.group(0).strip().rstrip(".!;")
                 normalized = text.lower()
                 if normalized in seen:
@@ -195,11 +199,7 @@ class SessionConstraintExtractor:
                         text=text,
                         evidence_span=text,
                         kind=kind,
-                        direction=(
-                            direction
-                            if direction == ConstraintDirection.LOOSEN
-                            else default_direction
-                        ),
+                        direction=ConstraintDirection.LOOSEN if loosens else default_direction,
                         turn_index=turn_index,
                     )
                 )

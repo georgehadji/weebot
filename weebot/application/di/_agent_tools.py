@@ -85,7 +85,6 @@ class AgentToolsMixin:
             event_bus=None,
             max_steps=SUBAGENT_MAX_STEPS,
             cost_meter=meter,
-            logger=self._maybe_get_str("structured_logger"),
             skill_retriever=self._maybe_get_str("skill_retriever"),
             skill_distiller=self._maybe_get_str("skill_distiller"),
             misalignment_journal=self._maybe_get_str("misalignment_journal"),

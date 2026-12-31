@@ -33,6 +33,7 @@ from typing import Any
 from weebot.config.secret_accessor import SecretAccessor
 from weebot.core.durable_state import preserve_unreadable, write_text_atomic
 from weebot.core.jmap_ops import request_sends_mail
+from weebot.core.shell_segments import strip_escapes
 
 _log = logging.getLogger(__name__)
 
@@ -73,7 +74,8 @@ _SENSITIVE_PATTERNS: list[re.Pattern] = [
     re.compile(r"sk-[A-Za-z0-9]{48,}", re.IGNORECASE),
     # AWS-specific
     re.compile(r"AKIA[A-Z0-9]{16}", re.IGNORECASE),
-    re.compile(r"-----BEGIN (?:RSA |EC |DSA )?PRIVATE KEY-----"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"),
+    re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
     # DB connection strings
     re.compile(r'(?:postgres|mysql|mongodb|redis|valkey)://[^\s<>"]+', re.IGNORECASE),
     # Bulk PII heuristic: CSV-ish row with email + number combo repeated ≥5 times
@@ -88,21 +90,22 @@ _SENSITIVE_PATTERNS: list[re.Pattern] = [
 _BASH_EGRESS_RE = re.compile(
     r"""
     (?:
-        # curl/wget with data payload (--data, --data-binary, --data-raw, --data-urlencode)
-        \bcurl\b [^#\n]* (?:-d|--data(?:-[a-z]+)?|-F|--form|-T|--upload-file|@\S)
+        # curl/wget with data payload (--data, --data-binary, --data-raw, --data-urlencode).
+        # `#` does not end a line here: in a URL or in quotes it is no comment (DA-21).
+        \bcurl\b [^\n]* (?:-d|--data(?:-[a-z]+)?|-F|--form|-T|--upload-file|@\S)
         |
-        \bwget\b [^#\n]* (?:--post-(?:data|file)|--body-(?:data|file))
+        \bwget\b [^\n]* (?:--post-(?:data|file)|--body-(?:data|file))
         |
         # Invoke-WebRequest / iwr / irm with body or post
-        \b(?:Invoke-WebRequest|iwr|Invoke-RestMethod|irm)\b [^#\n]*
+        \b(?:Invoke-WebRequest|iwr|Invoke-RestMethod|irm)\b [^\n]*
             (?:-Method\s+(?:POST|PUT|PATCH)|Body|-InFile)
         |
         # netcat send, scp, ftp, sftp push
-        \bnc\b [^#\n]+ \d+
+        \bnc\b [^\n]+ \d+
         |
-        \bscp\b [^#\n]+
+        \bscp\b [^\n]+
         |
-        \bsftp\b [^#\n]+
+        \bsftp\b [^\n]+
         |
         # Send-MailMessage
         \bSend-MailMessage\b
@@ -812,7 +815,12 @@ class EgressGuard:
         tool_lower = tool_name.lower()
         if tool_lower in ("bash_execute", "powershell", "bash", "shell", "cmd", "terminal"):
             cmd = str(args.get("command", ""))
-            if _BASH_EGRESS_RE.search(cmd) or _SHELL_PYTHON_NETWORK_RE.search(cmd):
+            # Also read it as the shell joins it: continued lines, backticks dropped.
+            joined = strip_escapes(re.sub(r"[`\\]\r?\n", " ", cmd))
+            if any(
+                _BASH_EGRESS_RE.search(text) or _SHELL_PYTHON_NETWORK_RE.search(text)
+                for text in (cmd, joined)
+            ):
                 recipient = self._extract_host_from_cmd(cmd)
                 return recipient, True
             return None, False

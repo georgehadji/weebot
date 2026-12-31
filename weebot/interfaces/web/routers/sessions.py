@@ -323,12 +323,29 @@ async def cancel_session(
     if session is None:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
+    response = await _respond(http_request, session)
     if session.status == SessionStatus.CANCELLED:
         logger.info("Cancelled session %s", session_id)
+        # An idle session has no run to say this, and open event streams wait for it.
+        await _publish_cancelled(http_request, response, session.user_id or "")
     else:
         logger.info("Cancel of session %s changed nothing: it is %s", session_id,
                     session.status.value)
-    return await _respond(http_request, session)
+    return response
+
+
+async def _publish_cancelled(http_request: Request, response: SessionResponse, owner: str) -> None:
+    from weebot.application.ports.event_bus_port import EventBusPort
+    from weebot.domain.models.event import SessionPresenceEvent
+
+    try:
+        bus = http_request.app.state.container.get(EventBusPort)
+        await bus.publish(SessionPresenceEvent(
+            about_session_id=response.id, status=response.status,
+            allowed_actions=response.allowed_actions, owner_user_id=owner,
+        ))
+    except Exception:
+        logger.warning("Could not publish the cancel of session %s", response.id, exc_info=True)
 
 
 @router.post("/{session_id}/resume", response_model=SessionResponse)

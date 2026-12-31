@@ -101,7 +101,7 @@ class MemoryCompactor:
 
         for event in events:
             if isinstance(event, ToolEvent):
-                key = (event.tool_name, event.result)
+                key = (event.tool_name, event.function_args, event.result)
                 if key == prev_key and prev_key is not None:
                     run_count += 1
                     continue

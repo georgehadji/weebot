@@ -31,6 +31,7 @@ from weebot.application.flows.states.executing import ExecutingState
 from weebot.application.flows.states.updating import UpdatingState
 from weebot.domain.models.event import ErrorEvent
 from weebot.domain.models.plan import Plan, Step, StepStatus
+from weebot.domain.models.session import Session
 
 
 class _Result:
@@ -57,7 +58,7 @@ class _Ctx:
         self._plan = plan
         self._mediator = mediator
         self._planner = planner
-        self._session = types.SimpleNamespace(id="s1")
+        self._session = Session(id="s1", user_id="u", agent_id="a")
         self._model = None
         self._llm = None
         self._plan_critic = None

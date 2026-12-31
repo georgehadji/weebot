@@ -38,6 +38,10 @@ _INTERRUPTED = "interrupted"
 _RUN_LEASE = timedelta(minutes=30)  # how long a RUNNING row is believed before it is taken over
 
 
+def _is_one_shot(job: ScheduledJob) -> bool:
+    return job.trigger_type in (TriggerType.DATE.value, TriggerType.ONCE.value)
+
+
 def _one_shot_is_over(job: ScheduledJob) -> bool:
     """A one-shot that completed, or that failed with an error of its own, is not run again on
     restart: re-running a failed command on every boot repeats its side effects. One that was
@@ -151,7 +155,8 @@ def _parse_cron_expression(expr: str) -> dict:
     if len(parts) == 5:
         return {
             "minute": parts[0],
-            "hour": parts[1],
+            # "*/24" (saved by an older `cron schedule`) is midnight; APScheduler rejects it.
+            "hour": "0" if parts[1] == "*/24" else parts[1],
             "day": parts[2],
             "month": parts[3],
             "day_of_week": _cron_weekdays(parts[4]),
@@ -166,8 +171,7 @@ def _parse_cron_expression(expr: str) -> dict:
             "day_of_week": _cron_weekdays(parts[5]),
         }
 
-    logger.warning("Unrecognized cron expression: %s — defaulting to hourly", expr)
-    return {"minute": "0"}
+    raise ValueError(f"Unrecognized cron expression: {expr!r}")
 
 
 class SchedulingManager:
@@ -293,21 +297,27 @@ class SchedulingManager:
         if not job:
             raise ValueError(f"Job not found: {job_id}")
 
-        # Unschedule current job
-        if self.scheduler.get_job(job_id):
-            self.scheduler.remove_job(job_id)
-
-        # Update fields
+        old_schedule = (job.trigger_type, job.trigger_config)
         for key, value in kwargs.items():
             if hasattr(job, key):
                 setattr(job, key, value)
+        new_schedule = (job.trigger_type, job.trigger_config) != old_schedule
 
-        # Reschedule if enabled
+        # A bad trigger raises here, with the live job and the row still untouched.
+        if job.enabled or new_schedule:
+            self._create_trigger(job.trigger_type, job.trigger_config)
+        finished = (JobStatus.COMPLETED.value, JobStatus.FAILED.value)
+        if new_schedule and _is_one_shot(job) and job.status in finished:
+            job.status = JobStatus.PENDING.value  # a new run date is a new run
+
+        if self.scheduler.get_job(job_id):
+            self.scheduler.remove_job(job_id)
+
+        # Save before scheduling: an overdue one-shot fires at once and reads the row.
+        await self._save_job(job)
+
         if job.enabled:
             await self._schedule_job(job)
-
-        # Save to database
-        await self._save_job(job)
 
         logger.info(f"Updated job: {job_id}")
         return job
@@ -397,6 +407,18 @@ class SchedulingManager:
         """
         # Create trigger based on type
         trigger = self._create_trigger(job.trigger_type, job.trigger_config)
+        options: dict[str, Any] = {}
+        if _is_one_shot(job):
+            if _one_shot_is_over(job):
+                logger.info("One-shot job %s already ran — not scheduled", job.job_id)
+                return
+            options["misfire_grace_time"] = None  # a missed one still runs, however late
+            running_elsewhere = job.status == JobStatus.RUNNING.value
+            if running_elsewhere and job.job_id not in self._running_jobs and job.last_run:
+                # Cut off by a crash: the run can be claimed only after the lease.
+                retry_at = job.last_run + _RUN_LEASE + timedelta(seconds=1)
+                if retry_at > trigger.run_date:
+                    trigger = DateTrigger(run_date=retry_at)
 
         # Create job function
         async def job_wrapper() -> None:
@@ -415,6 +437,7 @@ class SchedulingManager:
             replace_existing=True,
             max_instances=1,
             coalesce=True,
+            **options,
         )
 
         logger.info(f"Scheduled job: {job.job_id} with {job.trigger_type} trigger")
@@ -475,6 +498,9 @@ class SchedulingManager:
             return
         if job.status == JobStatus.PAUSED.value:
             logger.info("Job %s is paused — skipping execution", job_id)
+            return
+        if _is_one_shot(job) and _one_shot_is_over(job):
+            logger.info("One-shot job %s already ran — skipping", job_id)
             return
 
         self._running_jobs.add(job_id)
@@ -826,8 +852,13 @@ class SchedulingManager:
                 await asyncio.to_thread(
                     SchedulingManager._record_cron_agent_run, jobs_path, job_id, result
                 )
+                # shortcut: CronAgentRunner reports its own failures and timeouts as result
+                # text; have it raise (or return a status) and drop this prefix match.
+                if result.startswith("\u26a0\ufe0f Cron job"):
+                    raise RuntimeError(result)
             except Exception as exc:
                 logger.error("Cron agent job %s failed: %s", job_id, exc)
+                raise  # _execute_job records the run as failed
 
         return _run
 
@@ -887,9 +918,7 @@ class SchedulingManager:
         for job in self.list_jobs(enabled_only=True):
             if job.status == JobStatus.PAUSED.value:
                 continue
-            if job.trigger_type in (TriggerType.DATE.value, TriggerType.ONCE.value) and (
-                _one_shot_is_over(job)
-            ):
+            if _is_one_shot(job) and _one_shot_is_over(job):
                 continue  # a finished one-shot would fire again if re-added
             try:
                 await self._schedule_job(job)
@@ -949,9 +978,15 @@ class SchedulingManager:
 
         # A job resumed mid-run is running, not pending; _record_run_end settles it.
         status = JobStatus.RUNNING if job_id in self._running_jobs else JobStatus.PENDING
+        # Pausing hides how a one-shot ended; if it ran for its date, restore that.
+        if status is JobStatus.PENDING and _is_one_shot(job) and job.last_run:
+            run_date = self._create_trigger(job.trigger_type, job.trigger_config).run_date
+            if job.last_run >= run_date and job.last_error not in (_CANCELLED, _INTERRUPTED):
+                status = JobStatus.COMPLETED if job.last_error is None else JobStatus.FAILED
         await self._write_status(job_id, status.value, only_from=JobStatus.PAUSED.value)
 
         # Reschedule if needed
+        job = self.get_job(job_id)
         if job.enabled and not self.scheduler.get_job(job_id):
             await self._schedule_job(job)
 

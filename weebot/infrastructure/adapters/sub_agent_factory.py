@@ -81,10 +81,10 @@ class SubAgentFactory(SubAgentFactoryPort):
         # Build PlanActFlow inline to avoid circular imports at module level
         flow = self._build_flow(session, spec)
         start = time.monotonic()
+        token_count = 0
 
         try:
             summary_parts: list[str] = []
-            token_count = 0
             # If fresh mind, suppress the main agent's facts
             prompt = spec.prompt
             if spec.strategy == DispatchStrategy.FRESH_MIND:
@@ -116,8 +116,6 @@ class SubAgentFactory(SubAgentFactoryPort):
 
             elapsed = time.monotonic() - start
             summary = summary_parts[-1] if summary_parts else "(no output)"
-            spent = self._cost_meter.spent(session.id) if self._cost_meter is not None else 0.0
-            self._cost_tracker.record_cost(session.id, token_count, spent)
 
             return SubAgentResult(
                 spec_id=spec.id,
@@ -142,6 +140,7 @@ class SubAgentFactory(SubAgentFactoryPort):
                 elapsed_seconds=elapsed,
             )
         except Exception as exc:
+            logger.warning("Sub-agent %s failed: %s", session.id, exc)
             elapsed = time.monotonic() - start
             return SubAgentResult(
                 spec_id=spec.id,
@@ -152,6 +151,10 @@ class SubAgentFactory(SubAgentFactoryPort):
                 model_used=spec.model or _TIER_MODEL[spec.tier],
                 elapsed_seconds=elapsed,
             )
+        finally:
+            # A failed or timed-out child spent money too.
+            spent = self._cost_meter.spent(session.id) if self._cost_meter is not None else 0.0
+            self._cost_tracker.record_cost(session.id, token_count, spent)
 
     async def spawn_parallel(
         self, specs: list[SubAgentSpec], max_concurrency: int = 4

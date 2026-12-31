@@ -32,8 +32,9 @@ def test_a_delete_after_an_output_write_still_asks(sep):
 
 @pytest.mark.parametrize("sep", ["\n", "\r\n", "\r"])
 def test_a_command_after_a_read_on_a_new_line_is_not_a_read(sep):
-    unreviewed = ExecApprovalPolicy().unreviewed_segments("ls" + sep + r"ri -r -fo C:\x")
-    assert unreviewed == [r"ri -r -fo C:\x"]
+    # not `ri`: it has an ASK rule now (DA-22), so it is no longer "unreviewed"
+    unreviewed = ExecApprovalPolicy().unreviewed_segments("ls" + sep + "Stop-Service Spooler")
+    assert unreviewed == ["Stop-Service Spooler"]
 
 
 def test_env_with_a_command_is_not_a_plain_read():
