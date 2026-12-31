@@ -90,13 +90,20 @@ class SessionInputResult:
 
 
 def _with_prompt(
-    session: Session, text: str, model: str | None, execution_mode: str | None = None
+    session: Session,
+    text: str,
+    model: str | None,
+    execution_mode: str | None = None,
+    message_id: str | None = None,
 ) -> Session:
     """Return a copy of *session* with ``context.last_prompt`` (and optionally
     ``context.model`` / ``context.execution_mode``) set — ``SessionContext`` is a typed
     Pydantic model, not a plain dict, so this goes through its own copy/``__setitem__``
     rather than a ``{**session.context, ...}`` spread (which raises ``TypeError``:
     ``BaseModel`` doesn't support ``**`` unpacking without a ``keys()`` method).
+
+    The text also joins the conversation as the user's message: rewind, retry and the chat
+    history find a turn by it.
     """
     new_context = session.context.model_copy(deep=True)
     new_context["last_prompt"] = text
@@ -104,7 +111,8 @@ def _with_prompt(
         new_context["model"] = model
     if execution_mode:
         new_context["execution_mode"] = execution_mode
-    return session.model_copy(update={"context": new_context})
+    session = session.model_copy(update={"context": new_context})
+    return session.add_user_message(text, message_id=message_id)
 
 
 def _with_execution_mode(session: Session, execution_mode: str | None) -> Session:
@@ -121,7 +129,9 @@ def _with_execution_mode(session: Session, execution_mode: str | None) -> Sessio
 
 async def _start_task(ctx: SessionInputContext) -> SessionInputResult:
     """PENDING/FAILED → treat *text* as the task prompt and start PlanActFlow."""
-    session = _with_prompt(ctx.session, ctx.text, ctx.model, ctx.execution_mode)
+    session = _with_prompt(
+        ctx.session, ctx.text, ctx.model, ctx.execution_mode, ctx.client_msg_id
+    )
     await ctx.state_repo.save_session(session)
 
     opts = RunOptions.from_session(session)
@@ -189,7 +199,9 @@ async def _chat(ctx: SessionInputContext) -> SessionInputResult:
     is flow-agnostic (it only calls ``flow.run(session.context["last_prompt"])``),
     so a ChatFlow factory works the same way a PlanActFlow factory does.
     """
-    session = _with_prompt(ctx.session, ctx.text, ctx.model, ctx.execution_mode)
+    session = _with_prompt(
+        ctx.session, ctx.text, ctx.model, ctx.execution_mode, ctx.client_msg_id
+    )
     await ctx.state_repo.save_session(session)
 
     model = RunOptions.from_session(session).model

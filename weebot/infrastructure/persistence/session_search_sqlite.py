@@ -61,17 +61,11 @@ def plan_query(query: str, syntax: SearchSyntax = "text") -> QueryPlan:
     """
     if syntax == "fts":
         return QueryPlan(word=query.strip())
-    tokens = query.split()
+    tokens = [t for t in query.split() if any(c.isalnum() for c in t)]  # a lone "-" is no word
     return QueryPlan(
         word=" AND ".join(_quote(t) for t in tokens if _is_latin(t)),
         substring=" AND ".join(_quote(t) for t in tokens if len(t) >= _TRIGRAM_MIN_CHARS),
     )
-
-
-def _score(rank: float | None) -> float:
-    """bm25 `rank` is negative and lower is better; 0 to 1, higher is better."""
-    quality = max(0.0, -(rank or 0.0))
-    return round(quality / (1.0 + quality), 4)
 
 
 class SqliteSessionSearch(SessionSearchPort):
@@ -112,7 +106,7 @@ class SqliteSessionSearch(SessionSearchPort):
         best: dict[tuple[str, str], tuple[float, Any]] = {}
         for row in rows:
             key = (row["session_id"], row["event_id"] or f"{row['ts']}|{row['summary']}")
-            score = _score(row["rank"])
+            score = fts5_search.match_score(row["rank"])
             if key not in best or score > best[key][0]:
                 best[key] = (score, row)
         sessions: dict[str, dict[str, Any]] = {}

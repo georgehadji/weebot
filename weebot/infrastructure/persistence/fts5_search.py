@@ -31,7 +31,8 @@ def _sanitize_fts_query(q: str) -> str:
     Returns:
         Sanitized query safe for FTS5 MATCH.
     """
-    tokens = q.strip().split()
+    # A lone "-" is no word in the index, and AND with it would match nothing.
+    tokens = [t for t in q.split() if any(c.isalnum() for c in t)]
     if not tokens:
         return ""
     quoted = []
@@ -75,9 +76,12 @@ VALUES (?, ?, ?, ?, ?, ?)
 _FTS5_TRIGRAM_INSERT = _FTS5_INSERT.replace("event_fts(", "event_fts_trigram(")
 
 _FTS5_SEARCH = """
-SELECT session_id, event_type, summary, content, rank
-FROM event_fts
-WHERE event_fts MATCH ?
+SELECT session_id, event_type, summary, content, MIN(score) AS rank
+FROM (
+    SELECT session_id, event_type, summary, content, rank AS score
+    FROM event_fts WHERE event_fts MATCH ? ORDER BY rank LIMIT -1
+)
+GROUP BY session_id
 ORDER BY rank
 LIMIT ?
 """
@@ -159,8 +163,14 @@ async def save_watermark(conn, session_id: str, last_event_idx: int) -> None:
     )
 
 
+def match_score(rank: float | None) -> float:
+    """bm25 `rank` is negative and lower is better; 0 to 1, higher is better."""
+    quality = max(0.0, -(rank or 0.0))
+    return round(quality / (1.0 + quality), 4)
+
+
 async def search_events(pool, query: str, limit: int = 20) -> list[dict[str, Any]]:
-    """Full-text search across all indexed events.
+    """The sessions whose events match, each with its best event, best match first.
 
     Args:
         pool: SQLiteConnectionPool instance.
@@ -177,7 +187,7 @@ async def search_events(pool, query: str, limit: int = 20) -> list[dict[str, Any
             "event_type": r["event_type"],
             "summary": r["summary"],
             "content": r["content"],
-            "score": round(1.0 / (1.0 + r["rank"]), 4) if r["rank"] is not None else 0.0,
+            "score": match_score(r["rank"]),
         }
         for r in rows
     ]

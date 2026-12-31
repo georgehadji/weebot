@@ -28,50 +28,24 @@ def cron_schedule(schedule_text: tuple[str, ...], task: str, name: str | None) -
         weebot cron schedule "every day at 9am" --task "Run daily report"
         weebot cron schedule "every Monday" --task "Weekly security audit"
     """
-    import asyncio
+    from cli.commands.cron_agent import cron_create
+    from weebot.scheduling.nl_cron import parse_schedule
 
-    async def _run() -> None:
-        from weebot.scheduling.nl_cron import parse_schedule
-        from weebot.scheduling.scheduler import SchedulingManager
-        import uuid
-
-        text = " ".join(schedule_text)
-        parsed = parse_schedule(text)
-
-        if parsed is None:
-            console.print(
-                f"[red]✗[/red] Could not parse schedule: '{text}'. "
-                "Try: 'every day at 9am', 'every Monday at 2pm', "
-                "'every 3 hours'."
-            )
-            return
-
-        job_id = f"cron-{uuid.uuid4().hex[:8]}"
-        job_name = name or f"Scheduled: {task[:40]}"
-
-        # Store the schedule in jobs.yaml or create an in-memory job
-        mgr = SchedulingManager()
-        try:
-            from apscheduler.triggers.cron import CronTrigger
-
-            trigger = CronTrigger.from_crontab(parsed["cron_expression"])
-            await mgr.create_job(
-                job_id=job_id,
-                name=job_name,
-                description=task,
-                trigger_type="cron",
-                trigger_config={"cron_expression": parsed["cron_expression"]},
-                callable_name="_nl_cron_executor",
-            )
-            console.print(
-                f"[green]✓[/green] Scheduled: [cyan]{job_name}[/cyan]\n"
-                f"  Schedule: {parsed['description']} ({parsed['cron_expression']})\n"
-                f"  Task: {task}"
-            )
-        except Exception as exc:
-            console.print(f"[red]✗[/red] Failed to schedule: {exc}")
-
-    asyncio.run(_run())
+    text = " ".join(schedule_text)
+    parsed = parse_schedule(text)
+    if parsed is None:
+        raise click.ClickException(
+            f"Could not parse schedule: '{text}'. "
+            "Try: 'every day at 9am', 'every Monday at 2pm', 'every 3 hours'."
+        )
+    # A task given to the agent is a cron-agent job: the server loads and runs those.
+    click.get_current_context().invoke(
+        cron_create,
+        schedule=parsed["cron_expression"],
+        prompt=task,
+        name=name or f"Scheduled: {task[:40]}",
+    )
+    console.print(f"Runs {parsed['description']}. See `cron-agent list` to manage it.")
 
 
 @cron.command("list")
@@ -84,7 +58,7 @@ def cron_list() -> None:
         from rich.table import Table
 
         mgr = SchedulingManager()
-        jobs = await mgr.list_jobs()
+        jobs = mgr.list_jobs()
 
         if not jobs:
             console.print("[dim]No scheduled jobs.[/dim]")
@@ -124,7 +98,8 @@ def cron_remove(job_id: str) -> None:
         from weebot.scheduling.scheduler import SchedulingManager
 
         mgr = SchedulingManager()
-        await mgr.remove_job(job_id)
+        if not await mgr.delete_job(job_id):
+            raise click.ClickException(f"No job '{job_id}'")
         console.print(f"[green]✓[/green] Removed job '[cyan]{job_id}[/cyan]'")
 
     asyncio.run(_run())

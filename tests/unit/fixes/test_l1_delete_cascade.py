@@ -108,5 +108,6 @@ async def test_postgres_drops_constraints_and_corrections_with_the_session():
     assert executed == [
         "DELETE FROM session_constraints",
         "DELETE FROM correction_records",
+        "DELETE FROM commitments",
         "DELETE FROM sessions",
     ]

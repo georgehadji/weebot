@@ -161,7 +161,15 @@ class WhitespaceNormalized:
     name = "whitespace_normalized"
 
     def find(self, haystack: str, needle: str) -> list[Span]:
-        return _find_normalized(haystack, needle, lambda c: c, collapse_ws=True)
+        # The match leaves the file's own blanks around the text, so the new text drops the ones
+        # it repeats from the needle; otherwise the first line is indented twice.
+        lead = needle[: len(needle) - len(needle.lstrip())]
+        trail = needle[len(needle.rstrip()) :]
+        spans = _find_normalized(haystack, needle, lambda c: c, collapse_ws=True)
+        return [
+            Span(s.start, s.end, lambda new: new.removeprefix(lead).removesuffix(trail))
+            for s in spans
+        ]
 
 
 class IndentationFlexible:

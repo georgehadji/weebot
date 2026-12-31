@@ -99,6 +99,14 @@ def _sender_authenticated(parsed, sender: str, trusted_ids: frozenset[str]) -> b
     return any(d == domain or d.endswith("." + domain) for d in _DKIM_PASS_DOMAIN.findall(top))
 
 
+def _decode_text(part: email.message.Message, payload: bytes) -> str:
+    """*payload* in the charset the part names; UTF-8 when it names none or an unknown one."""
+    try:
+        return payload.decode(part.get_content_charset() or "utf-8", errors="ignore")
+    except LookupError:
+        return payload.decode("utf-8", errors="ignore")
+
+
 class EmailAdapter(GatewayAdapter):
     """Adapter for email messaging via IMAP/SMTP."""
 
@@ -322,7 +330,10 @@ class EmailAdapter(GatewayAdapter):
                                         )
                                     )
             except Exception as exc:
-                logger.debug("Email fetch error: %s", exc)
+                if not result:
+                    raise  # the poll loop logs it and backs off
+                # The messages already read are marked seen, so they must be answered now.
+                logger.warning("Email fetch stopped early: %s", exc)
             return result
 
         return await loop.run_in_executor(None, _fetch)
@@ -335,9 +346,9 @@ class EmailAdapter(GatewayAdapter):
                 if part.get_content_type() == "text/plain":
                     payload = part.get_payload(decode=True)
                     if payload:
-                        return payload.decode("utf-8", errors="ignore")
+                        return _decode_text(part, payload)
         else:
             payload = parsed.get_payload(decode=True)
             if payload:
-                return payload.decode("utf-8", errors="ignore")
+                return _decode_text(parsed, payload)
         return ""

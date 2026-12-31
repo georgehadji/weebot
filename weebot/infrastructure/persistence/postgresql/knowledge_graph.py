@@ -122,13 +122,13 @@ class PostgreSQLKnowledgeGraph(KnowledgeGraphPort):
                 edge.source_id,
                 edge.target_id,
                 edge.relation,
-                dict(edge.properties),
+                {"confidence": edge.confidence, "evidence": edge.evidence},
             )
             return KnowledgeEdge(
                 source_id=row["source_id"],
                 target_id=row["target_id"],
                 relation=row["relation"],
-                properties=row["properties"] or {},
+                **(row["properties"] or {}),
             )
 
     async def query(
@@ -196,10 +196,7 @@ class PostgreSQLKnowledgeGraph(KnowledgeGraphPort):
                 return None
             return KnowledgeSnapshot(
                 node_id=row["id"],
-                node_label=row["label"],
-                node_name=row["name"],
-                properties=row["properties"] or {},
-                version=row["version"],
+                new_properties=row["properties"] or {},
                 timestamp=row["updated_at"],
             )
 

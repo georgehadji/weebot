@@ -562,7 +562,10 @@ def flow_export(session_id: str, output: str | None, compress: int | None) -> No
     async def _run() -> None:
         state_repo = _get_state_repo()
         exporter = TrajectoryExporter(repo=state_repo)
-        count = await exporter.export_session(session_id, str(dest), compress=compress)
+        llm = _cli_llm(MODEL_COMMAND_DEFAULT) if compress is not None else None
+        count = await exporter.export_session(
+            session_id, str(dest), compress_to_budget=compress, llm=llm
+        )
         console.print(f"[green]✓[/green] Exported {count} events to {dest}")
 
     _run_async(_run)

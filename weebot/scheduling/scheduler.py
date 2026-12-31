@@ -7,6 +7,7 @@ import sqlite3
 from contextlib import closing
 import json
 import logging
+import re
 from dataclasses import dataclass, asdict
 from datetime import UTC, datetime, timedelta
 from enum import Enum
@@ -111,6 +112,24 @@ class ScheduledJob:
         return cls(**data)
 
 
+_WEEKDAYS = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
+
+
+def _cron_weekdays(field: str) -> str:
+    """A cron weekday field as names: cron counts from Sunday (0 or 7), APScheduler from Monday."""
+    if not re.search(r"\d", field):
+        return field
+    field = re.sub(r"[a-z]+", lambda m: str(_WEEKDAYS.index(m.group())), field.lower())
+    days: set[int] = set()
+    for part in field.split(","):
+        span, _, step = part.partition("/")
+        low, _, high = ("0-6" if span == "*" else span).partition("-")
+        days |= {d % 7 for d in range(int(low), int(high or low) + 1, int(step or 1))}
+    if not days:
+        raise ValueError(f"Invalid cron weekday field: {field!r}")
+    return ",".join(_WEEKDAYS[d] for d in sorted(days))
+
+
 def _parse_cron_expression(expr: str) -> dict:
     """Parse a cron expression into a dict of keyword args for CronTrigger.
 
@@ -135,7 +154,7 @@ def _parse_cron_expression(expr: str) -> dict:
             "hour": parts[1],
             "day": parts[2],
             "month": parts[3],
-            "day_of_week": parts[4],
+            "day_of_week": _cron_weekdays(parts[4]),
         }
     if len(parts) == 6:
         return {
@@ -144,7 +163,7 @@ def _parse_cron_expression(expr: str) -> dict:
             "hour": parts[2],
             "day": parts[3],
             "month": parts[4],
-            "day_of_week": parts[5],
+            "day_of_week": _cron_weekdays(parts[5]),
         }
 
     logger.warning("Unrecognized cron expression: %s — defaulting to hourly", expr)
@@ -235,6 +254,8 @@ class SchedulingManager:
         """
         if not command and not callable_name:
             raise ValueError("Either command or callable_name must be provided")
+        if enabled:
+            self._create_trigger(trigger_type, trigger_config)  # a bad one must not leave a row
 
         job = ScheduledJob(
             job_id=job_id,
@@ -727,11 +748,13 @@ class SchedulingManager:
             self.register_callable(
                 callable_name, self._cron_agent_callable(job_id, jobs_path, container)
             )
-            if self.get_job(job_id) is not None:
-                continue  # Already scheduled
             schedule = job_data.get("schedule", "0 * * * *")
             try:
                 trigger_config = _parse_cron_expression(schedule)
+                if (existing := self.get_job(job_id)) is not None:
+                    if existing.trigger_config != trigger_config:  # edited, or stored a day off
+                        await self.update_job(job_id, trigger_config=trigger_config)
+                    continue
                 await self.create_job(
                     job_id=job_id,
                     name=job_data.get("name", job_id),

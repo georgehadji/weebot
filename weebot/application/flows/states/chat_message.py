@@ -31,6 +31,15 @@ class ChatMessageState(FlowState):
         if not prompt:
             return
 
+        history = [
+            e
+            for e in context._session.events
+            if e.type == "message" and getattr(e, "role", "") in ("user", "assistant")
+        ]
+        # The turn's own message is stored before the flow starts; the agent appends it itself.
+        if history and history[-1].role == "user" and history[-1].message == prompt:
+            history.pop()
+
         # ── Inject pending commitment summary ──────────────────
         if context._state_repo is not None:
             try:
@@ -47,18 +56,12 @@ class ChatMessageState(FlowState):
         if context._mediator:
             from weebot.application.cqrs.commands import ProcessMessageCommand
 
-            history_events = [
-                e
-                for e in context._session.events
-                if e.type == "message" and getattr(e, "role", "") in ("user", "assistant")
-            ]
-
             cmd_result = await context._mediator.send(
                 ProcessMessageCommand(
                     session_id=context._session.id,
                     message=prompt,
                     model=context._model or "",
-                    history=[h.model_dump() for h in history_events[-50:]],
+                    history=[h.model_dump() for h in history[-50:]],
                     exchange_count=context._exchange_count,
                 )
             )
@@ -78,12 +81,6 @@ class ChatMessageState(FlowState):
             from weebot.application.agents.chat_agent import ChatAgent
 
             agent = ChatAgent(llm=context._llm, event_bus=context._event_bus, model=context._model)
-            # Build history from session events
-            history = [
-                e
-                for e in context._session.events
-                if e.type == "message" and getattr(e, "role", "") in ("user", "assistant")
-            ]
             async for event in agent.respond(prompt, history):
                 yield event
 

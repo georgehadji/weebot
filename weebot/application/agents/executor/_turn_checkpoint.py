@@ -1,7 +1,7 @@
 """Checkpoint the workspace before a step's first file-changing tool call (H5).
 
 ``ToolExecutor.execute_tool`` calls this for every tool call. The port keeps one checkpoint
-per (session, step) and none when nothing changed, so asking again is cheap; ``reads_only``
+per (session, run of a step) and none when nothing changed, so asking again is cheap; ``reads_only``
 (the classifier the untrusted-content gate already uses) keeps read-only calls from
 paying for a git index scan at all.
 """
@@ -32,7 +32,7 @@ async def checkpoint_before_change(
             return
         await port.snapshot(
             session_id=executor._current_session_id or "unknown",
-            turn_id=executor._current_step_id or "unknown",
+            turn_id=executor._current_turn_id or "unknown",
             root=WORKSPACE_ROOT,
             reason=name,
         )

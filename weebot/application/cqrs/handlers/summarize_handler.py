@@ -32,6 +32,8 @@ class SummarizeHandler(CommandHandler):
 
     async def handle(self, command: SummarizeCommand) -> CommandResult:
         from weebot.application.agents.executor import ExecutorAgent
+        from weebot.application.models.tool_collection import ToolCollection
+        from weebot.domain.models.event import MessageEvent
 
         try:
             # Load session if state_repo is available (best-effort —
@@ -42,7 +44,13 @@ class SummarizeHandler(CommandHandler):
             else:
                 session = None
 
-            executor = ExecutorAgent(llm=self._llm)
+            executor = ExecutorAgent(llm=self._llm, tools=ToolCollection())
+            # A new executor knows nothing of the run: give it the conversation to summarize.
+            for event in session.events if session is not None else ():
+                if isinstance(event, MessageEvent):
+                    executor._conversation_buffer.append(
+                        {"role": event.role, "content": event.message}
+                    )
             events: list[dict] = []
             async for event in executor.summarize():
                 events.append(event.model_dump())

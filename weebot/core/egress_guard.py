@@ -401,6 +401,30 @@ def _destination(word: str, *, bare_label_ok: bool) -> str | None:
     return host.lower()
 
 
+# A curl option that sends the request elsewhere, with its value attached or as the next word:
+# `--proxy=h`, `-xh`, `-sxh`, `--connect-to a:443:h:443`, `--resolve a:443:1.2.3.4`. Only
+# switches may stand before the `x`: in `-uxavier:pw` it belongs to the value of `-u`.
+_CURL_ROUTE = re.compile(
+    r"^(?:--(?:url|proxy|preproxy|socks\w*)=|-[#0-9BGIJLNOSafgijklnpqsv]*x=?)(?P<host>.+)$"
+    r"|^--(?P<map>connect-to|resolve)(?:=(?P<value>.+))?$"
+)
+
+
+def _curl_routes(word: str, following: str) -> list[str]:
+    """The hosts a curl option redirects the request to; the real server, not the URL's name."""
+    match = _CURL_ROUTE.match(word)
+    if match is None:
+        return []
+    if match["map"] is None:
+        host = _destination(match["host"], bare_label_ok=True)
+        return [host] if host else []
+    parts = (match["value"] or following).strip("'\"").split(":", 2)
+    target = parts[2] if len(parts) == 3 else ""
+    if match["map"] == "connect-to":
+        target = target.rsplit(":", 1)[0]
+    return [t.lower() for t in target.split(",") if t]
+
+
 def _bare_hosts(segment: str) -> list[str]:
     from weebot.core.shell_segments import tokenize
 
@@ -416,7 +440,9 @@ def _bare_hosts(segment: str) -> list[str]:
     hosts: list[str] = []
     positionals = 0
     skip = False
-    for word in words[1:]:
+    for index, word in enumerate(words[1:], start=1):
+        if verb == "curl":
+            hosts += _curl_routes(word, words[index + 1] if index + 1 < len(words) else "")
         if skip:
             skip = False
             continue

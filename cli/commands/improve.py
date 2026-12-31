@@ -130,7 +130,8 @@ def improve_list() -> None:
 @click.argument("patch_id")
 def improve_show(patch_id: str) -> None:
     """Print a patch's diff."""
-    console.print(asyncio.run(_load(patch_id)).diff or "(no diff)")
+    # Not console.print: it reads `[x]` in the code as markup and drops it.
+    click.echo(asyncio.run(_load(patch_id)).diff or "(no diff)")
 
 
 @improve.command("apply")

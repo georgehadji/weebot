@@ -528,6 +528,9 @@ class SQLiteStateRepository(
         async with pool.acquire_write() as conn:
             for table in ("session_constraints", "correction_records"):
                 await conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
+            await conn.execute(
+                "DELETE FROM commitments WHERE source_session_id = ?", (session_id,)
+            )
         await self._session_queries.delete(session_id)  # type: ignore[union-attr]
         # Clean up FTS5 entries
         try:

@@ -120,6 +120,12 @@ class ScheduleTool(BaseTool):
             if action == "create_job":
                 if not name or not trigger_type:
                     return ToolResult(output="", error="create_job requires name and trigger_type")
+                if command and not callable_name:
+                    return ToolResult(
+                        output="",
+                        error="A job cannot run a shell command: nothing executes it. Ask the "
+                        "user to run `python -m cli.main cron-agent create` for a scheduled task.",
+                    )
                 if not (callable_name or command):
                     return ToolResult(
                         output="", error="create_job requires either callable_name or command"

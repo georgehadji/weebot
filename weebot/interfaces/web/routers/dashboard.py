@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Request
 
+from weebot.application.ports.event_store_port import EventStorePort
 from weebot.application.ports.state_repo_port import StateRepositoryPort, all_sessions
 from weebot.domain.models.session import SessionStatus
 from weebot.interfaces.web.auth import current_principal
-from weebot.interfaces.web.schemas.responses import DashboardMetricsResponse, CostData, ModelUsage
+from weebot.interfaces.web.schemas.responses import DashboardMetricsResponse, ModelUsage
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -42,28 +42,19 @@ async def get_dashboard_metrics(
     except Exception as e:
         logger.warning(f"Failed to query session metrics: {e}")
 
-    # Generate sample cost data for last 7 days
-    # This is placeholder data; a real implementation would use a cost tracking table
-    daily_costs: list[CostData] = []
-    today = datetime.now()
-    for i in range(6, -1, -1):
-        date = today - timedelta(days=i)
-        base_cost = 0.5 if date.weekday() < 5 else 0.2  # Weekdays higher
-        daily_costs.append(
-            CostData(
-                date=date.strftime("%a"),
-                cost=round(base_cost + (i % 3) * 0.1, 2),
-                tokens=int((base_cost * 20000) + (i % 3) * 1000),
-            )
-        )
-
-    # Sample model usage - placeholder until per-model tracking is implemented
-    model_usage: list[ModelUsage] = [
-        ModelUsage(name="GPT-4o", cost=2.45, usage=45),
-        ModelUsage(name="Claude Sonnet", cost=1.89, usage=62),
-        ModelUsage(name="DeepSeek", cost=0.45, usage=120),
-        ModelUsage(name="Gemini Pro", cost=0.12, usage=28),
-    ]
+    # Recorded LLM calls of the last 7 days. Nothing records a per-day split, a request rate or
+    # a response time, so those stay empty instead of being made up.
+    costs: dict = {}
+    try:
+        event_store = http_request.app.state.container.get(EventStorePort)
+        costs = await event_store.get_cost_window(24 * 7)
+        model_usage = [
+            ModelUsage(name=name, cost=m["cost"], usage=m["calls"])
+            for name, m in costs["by_model"].items()
+        ]
+    except Exception as e:
+        logger.warning(f"Failed to query cost metrics: {e}")
+        costs, model_usage = {}, []
 
     # Get system metrics
     cpu_usage = 0.0
@@ -94,20 +85,14 @@ async def get_dashboard_metrics(
     except Exception:
         pass
 
-    requests_per_minute = 12 if active_sessions > 0 else 0
-    avg_response_time = 245 if total_sessions > 0 else 0
-
     return DashboardMetricsResponse(
         total_sessions=total_sessions,
         active_sessions=active_sessions,
         completed_sessions=completed_sessions,
-        daily_costs=daily_costs,
         model_usage=model_usage,
-        total_cost=sum(d.cost for d in daily_costs),
-        total_tokens=sum(d.tokens for d in daily_costs),
+        total_cost=costs.get("total_cost", 0.0),
+        total_tokens=costs.get("total_tokens", 0),
         cpu_usage=round(cpu_usage, 1),
         memory_usage=round(memory_usage, 1),
         db_size=db_size,
-        requests_per_minute=requests_per_minute,
-        avg_response_time=avg_response_time,
     )

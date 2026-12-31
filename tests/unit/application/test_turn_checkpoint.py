@@ -21,7 +21,7 @@ class _Port:
 
 def _executor(port):
     return SimpleNamespace(
-        _workspace_checkpoints=port, _current_session_id="s1", _current_step_id="step-3"
+        _workspace_checkpoints=port, _current_session_id="s1", _current_turn_id="step-3@1a2b"
     )
 
 
@@ -32,7 +32,7 @@ async def test_a_file_edit_takes_a_checkpoint_for_the_session_and_step():
         _executor(port), "file_editor", {"command": "create", "path": "src/a.py"}
     )
     assert len(port.calls) == 1
-    assert port.calls[0]["session_id"] == "s1" and port.calls[0]["turn_id"] == "step-3"
+    assert port.calls[0]["session_id"] == "s1" and port.calls[0]["turn_id"] == "step-3@1a2b"
     assert port.calls[0]["reason"] == "file_editor"
 
 

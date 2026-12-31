@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import shutil
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from weebot.config.secret_accessor import SecretAccessor
 from weebot.core.child_env import build_child_env
@@ -22,6 +24,8 @@ from weebot.application.ports.sandbox_port import (
     SandboxType,
     network_allowed,
 )
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Child environment builder
@@ -115,6 +119,20 @@ def psutil_memory_monitor(
                 return
     except Exception:
         pass
+
+
+def _kill_tree(proc: Any) -> None:
+    """Kill *proc* and what it started: a child left behind holds the pipes, and the wait hangs."""
+    children: list[Any] = []
+    try:
+        import psutil
+
+        children = psutil.Process(proc.pid).children(recursive=True)
+    except Exception as exc:  # psutil missing, or the process already ended
+        logger.debug("no process tree for %s: %s", proc.pid, exc)
+    for process in (proc, *children):
+        with contextlib.suppress(Exception):
+            process.kill()
 
 
 def spawn_error(exc: Exception) -> str:
@@ -266,13 +284,14 @@ class NativeWindowsSandbox(SandboxPort):
         try:
             stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except TimeoutError:
-            proc.kill()
-            await proc.wait()
+            _kill_tree(proc)
+            # Bounded: a detached grandchild can still hold the pipes open.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(proc.wait(), timeout=5)
             return self._timed_out(timeout, t_start)
         except asyncio.CancelledError:
             # A cancelled run must not leave its command running until the timeout.
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
+            _kill_tree(proc)
             raise
         finally:
             stop_event.set()
@@ -302,7 +321,7 @@ class NativeWindowsSandbox(SandboxPort):
             # The worker thread cannot be cancelled, but its process can be killed. One
             # not yet started when the cancel came still ends at its timeout.
             for proc in started:
-                proc.kill()
+                _kill_tree(proc)
             raise
 
     def _execute_blocking(
@@ -346,7 +365,7 @@ class NativeWindowsSandbox(SandboxPort):
         try:
             stdout_b, stderr_b = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            _kill_tree(proc)
             # wait(), not communicate(): kill() ends only this process on Windows, and a
             # child it started can hold the pipes open, so reading them may never end.
             proc.wait()

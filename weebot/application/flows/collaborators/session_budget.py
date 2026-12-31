@@ -68,6 +68,12 @@ def pause_events(
     )
 
 
+def _remember(session: Any, key: str, value: Any) -> Any:
+    context = session.context.model_copy(deep=True)
+    context[key] = value
+    return session.model_copy(update={"context": context})
+
+
 async def enforce_budget(flow: Any) -> list[Any] | None:
     """Apply the gate to *flow*: events to yield and stop on a pause, else None.
 
@@ -75,12 +81,20 @@ async def enforce_budget(flow: Any) -> list[Any] | None:
     ``wait`` marks the session WAITING (resumable) and returns the approval card and
     question for the flow to yield.
     """
+    from weebot.application.services.tool_approval import mark_tool_approval_pending
     from weebot.domain.models.session import SessionStatus
 
+    grants = flow._budget_grants
     gate, why = await budget_gate(flow)
+    if flow._budget_grants != grants:  # kept with the session: a resume builds a new flow
+        flow._session = _remember(flow._session, "_budget_grants", flow._budget_grants)
+    if gate == "wait" and flow._session.context.get("_budget_refused"):
+        gate, why = "stop", f"{BUDGET_EXCEEDED}: refused by the user"
     if gate == "wait":
-        flow._session = flow._session.set_status(SessionStatus.WAITING)
         approval, question = pause_events(flow._pending_budget_request, why)
+        # Record what a "yes" approves, or the reply grants nothing and the gate asks forever.
+        flow._session = mark_tool_approval_pending(flow._session, approval)
+        flow._session = flow._session.set_status(SessionStatus.WAITING)
         await flow._emit(approval)
         return [approval, question]
     if gate == "stop":

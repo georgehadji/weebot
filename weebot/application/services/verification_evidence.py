@@ -60,6 +60,14 @@ def classify_verification_command(command: str | Sequence[str]) -> str | None:
     return None
 
 
+def hides_exit_code(command: str) -> bool:
+    """True when a check's own result is lost: ``pytest | tail``, ``pytest || true``."""
+    plain = re.sub(r"""(['"]).*?\1""", "''", command)  # the `|` in `-k "a|b"` is no pipe
+    parts = re.split(r"(&&|\|\||[;|\n])", plain.strip().rstrip(";"))
+    checks = [i for i in range(0, len(parts), 2) if classify_verification_command(parts[i])]
+    return bool(checks) and any(sep != "&&" for sep in parts[checks[0] + 1 :: 2])
+
+
 def is_source_file(path: str) -> bool:
     return any(path.lower().endswith(suffix) for suffix in SOURCE_SUFFIXES)
 

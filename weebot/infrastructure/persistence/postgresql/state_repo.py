@@ -303,6 +303,7 @@ class PostgreSQLStateRepository(
         async with pool.acquire() as conn, conn.transaction():
             for table in ("session_constraints", "correction_records"):
                 await conn.execute(f"DELETE FROM {table} WHERE session_id = $1", session_id)
+            await conn.execute("DELETE FROM commitments WHERE source_session_id = $1", session_id)
             await conn.execute("DELETE FROM sessions WHERE id = $1", session_id)
 
     async def search_sessions(self, query: str, limit: int = 20) -> list[dict]:

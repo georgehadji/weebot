@@ -19,6 +19,7 @@ from weebot.core.behavior_reporting import BehaviorReporter, LedgerEntry, SelfKn
 from weebot.core.behavior_tracker import (
     BehaviorEvent,
     BehaviorTracker,
+    SELF_KNOWLEDGE_FILE,
     TrustManager,
     create_tracker,
     get_tracker,
@@ -234,7 +235,7 @@ async def get_self_knowledge():
     """Get agent self-knowledge content."""
     gen = SelfKnowledgeGenerator()
     content = gen.get_content()
-    return {"content": content, "path": str(gen.SELF_KNOWLEDGE_FILE)}
+    return {"content": content, "path": str(SELF_KNOWLEDGE_FILE)}
 
 
 @router.post("/self-knowledge/regenerate", dependencies=[Depends(require_mutation_identity)])

@@ -30,6 +30,7 @@ from weebot.domain.models.workspace_checkpoint import CheckpointRef, RestoreRepo
 logger = logging.getLogger(__name__)
 
 _MAX_DIFF_CHARS = 200_000
+_MAX_SKIPPED = 50  # unreadable paths a checkpoint may leave out before it is refused
 DEFAULT_CHECKPOINT_DIR = Path.home() / ".weebot" / "checkpoints"
 _IDENTITY = {
     "GIT_AUTHOR_NAME": "weebot",
@@ -107,7 +108,25 @@ class ShadowGitCheckpointAdapter(WorkspaceCheckpointPort):
                 ("core.quotepath", "off"),
             ):
                 self._run(gd, root, "config", key, value)
+        # Store bytes as they are: the workspace's own .gitattributes must not convert them.
+        attributes = gd / "info" / "attributes"
+        if not attributes.exists():
+            attributes.parent.mkdir(exist_ok=True)
+            attributes.write_text("* -text -ident -filter -working-tree-encoding\n", "utf-8")
         return gd
+
+    def _add(self, gd: Path, root: Path) -> tuple[str, ...]:
+        """Stage the workspace. Returns the paths git could not read, which it leaves out."""
+        try:
+            self._run(gd, root, "add", "-A", "--ignore-errors")
+            return ()
+        except _GitError as exc:
+            left = self._run(gd, root, "ls-files", "-m", "-o", "--exclude-standard", "-z")
+            skipped = tuple(sorted({n for n in left.split("\0") if n}))
+            if not 0 < len(skipped) <= _MAX_SKIPPED:
+                raise
+            self._warn_once(f"skip:{skipped}", f"file checkpoint without {skipped[:5]}: {exc}")
+            return skipped
 
     def _warn_once(self, key: str, message: str) -> None:
         if key not in self._warned:
@@ -150,6 +169,7 @@ class ShadowGitCheckpointAdapter(WorkspaceCheckpointPort):
                     created_at=datetime.fromtimestamp(int(ts), UTC),
                     file_count=int(meta.get("files", 0)),
                     reason=meta.get("reason", ""),
+                    skipped=tuple(meta.get("skipped", ())),
                 )
             )
         return refs
@@ -174,20 +194,29 @@ class ShadowGitCheckpointAdapter(WorkspaceCheckpointPort):
             root = root.resolve()
             gd = self._init(root)
             count, over = self._over_caps(gd, root)
-            if over:
+            if over and not force:  # a restore deletes files, so it always needs its undo
                 self._warn_once(f"cap:{session_id}", f"file checkpoints skipped for {root}: {over}")
                 return None
-            self._run(gd, root, "add", "-A", "--ignore-errors")
+            skipped = self._add(gd, root)
             tree = self._run(gd, root, "write-tree").strip()
             existing = self._refs(gd, session_id)
-            if existing and existing[0].tree_sha == tree:
-                return existing[0] if force else None
+            if existing and (existing[0].tree_sha, existing[0].skipped) == (tree, skipped):
+                if force:
+                    return existing[0]
+                # Nothing changed, but this turn starts here too: a rewind looks for the first
+                # checkpoint taken after the turn began, so the newest one gets today's date.
+                name = f"refs/weebot/{existing[0].id}"
+                subject = self._run(gd, None, "log", "-1", "--format=%s", name).strip()
+                commit = self._run(gd, root, "commit-tree", tree, "-m", subject).strip()
+                self._run(gd, None, "update-ref", name, commit)
+                return None
             meta = {
                 "reason": reason[:200],
                 "turn": turn_id,
                 "files": count,
                 "root": str(root),
                 "session": session_id,
+                "skipped": skipped,
             }
             parent: tuple[str, ...] = ()
             if existing:
@@ -209,7 +238,7 @@ class ShadowGitCheckpointAdapter(WorkspaceCheckpointPort):
     def _diff(self, ref: CheckpointRef, paths: Sequence[str]) -> str:
         root = Path(ref.root)
         gd = self._init(root)
-        self._run(gd, root, "add", "-A", "--ignore-errors")
+        self._add(gd, root)
         now = self._run(gd, root, "write-tree").strip()
         tail = ["--", *paths] if paths else []
         return self._run(gd, root, "diff-tree", "-p", "--no-color", ref.tree_sha, now, *tail)[
@@ -222,20 +251,22 @@ class ShadowGitCheckpointAdapter(WorkspaceCheckpointPort):
         undo = self._snapshot(ref.session_id, turn, root, f"before restore of {ref.id}", force=True)
         with self._lock:
             gd = self._init(root)
-            self._run(gd, root, "add", "-A", "--ignore-errors")
+            unknown = {*self._add(gd, root), *ref.skipped}  # no saved copy to go back to
             now = self._run(gd, root, "write-tree").strip()
             tail = ["--", *paths] if paths else []
             listing = self._run(
                 gd, root, "diff-tree", "-r", "--name-status", "-z", ref.tree_sha, now, *tail
             )
             tokens = listing.split("\0")
-            changes = list(zip(tokens[0::2], tokens[1::2], strict=False))
+            pairs = zip(tokens[0::2], tokens[1::2], strict=False)
+            changes = [(s, p) for s, p in pairs if p not in unknown]
             added = [p for s, p in changes if s == "A"]
             back = [p for s, p in changes if s and s != "A"]
             removed = []
             for rel in added:
-                target = (root / rel).resolve()
-                if root in target.parents:
+                # The link itself, not what it points at. A nested git repo is a directory.
+                target = (root / rel).parent.resolve() / Path(rel).name
+                if root in target.parents and (target.is_symlink() or not target.is_dir()):
                     target.unlink(missing_ok=True)
                     removed.append(rel)
             if back:

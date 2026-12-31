@@ -105,7 +105,8 @@ class GatewayResponse:
     as_voice: bool = False
 
 
-_MEDIA_PATH_RE = re.compile(r"(?<!\w)(/[^\s;|<>{}`\']{10,})(?!\w)")
+# Not the `//host/x.png` of a URL: resolving that contacts the host as a Windows share.
+_MEDIA_PATH_RE = re.compile(r"(?<![\w/])(/(?!/)[^\s;|<>{}`\']{10,})(?!\w)")
 _AUDIO_VOICE_DIRECTIVE = "[[audio_as_voice]]"
 _DOCUMENT_DIRECTIVE = "[[as_document]]"
 

@@ -329,9 +329,9 @@ def doctor():
 
     # Check watchdog
     try:
-        import watchdog
+        from importlib.metadata import version
 
-        checks.append(("Watchdog library", True, f"Version {watchdog.__version__}"))
+        checks.append(("Watchdog library", True, f"Version {version('watchdog')}"))
     except ImportError:
         checks.append(("Watchdog library", False, "Not installed"))
 
