@@ -27,6 +27,7 @@ from weebot.domain.models.pending_gate import (
     without_gate,
 )
 from weebot.domain.models.session import Session, SessionStatus
+from weebot.domain.models.session_budget import with_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -137,9 +138,8 @@ def _answer_user_gate(
         pending = session.context.get("_tool_approval_pending") or {}
         approved = record_flow_reply(session.id, pending, prompt, approve_tokens=_APPROVE_TOKENS)
         extra_out["_tool_approval_pending"] = None
-        extra_out["_budget_refused"] = (
-            not approved and pending.get("tool_name") == BUDGET_TOOL_NAME
-        )
+        if not approved and pending.get("tool_name") == BUDGET_TOOL_NAME:
+            extra_out = with_refusal(extra_out)
     if approved:
         logger.info("User approved the %s gate — resuming execution", gate)
         # Clear the marker and fall through to the ordinary resume logic rather than returning

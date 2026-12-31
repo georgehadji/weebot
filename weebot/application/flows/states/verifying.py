@@ -384,7 +384,7 @@ class VerifyingState(FlowState):
     # ── Gate sweep ──────────────────────────────────────────────────
 
     async def _gate_sweep(self, flow, summary: str) -> list[str]:
-        """Run 5 binary gates on the session. Returns list of failed gate names."""
+        """Run the binary gates on the session. Returns list of failed gate names."""
         failures: list[str] = []
 
         # Gate 1: Unverified facts — did VerifyingState find inconsistencies?
@@ -431,29 +431,11 @@ class VerifyingState(FlowState):
             if usage.get("total_tokens", 0) > 100_000:
                 failures.append("token_budget_exceeded")
 
-        # Gate 5: Unverified file writes — check for write events without verification
-        if hasattr(flow._session, "events"):
-            write_count = sum(
-                1
-                for e in flow._session.events
-                if isinstance(e, ToolEvent)
-                and getattr(e, "tool_name", "") == "file_editor"
-                and (getattr(e, "function_args", None) or {}).get("command")
-                in ("str_replace", "patch")
-            )
-            verify_count = sum(
-                1
-                for e in flow._session.events
-                if isinstance(e, VerificationEvent) and getattr(e, "step_id", "") == "gate_verify"
-            )
-            if write_count > 0 and verify_count == 0:
-                failures.append("unverified_writes")
-
-        # Gate 6+7: Artifact verification (Enhancement 3 — S7 fix)
+        # Gate 5+6: Artifact verification (Enhancement 3 — S7 fix)
         artifact_failures = await self._gate_artifact_verification(flow)
         failures.extend(artifact_failures)
 
-        # Gate 8: Outcome verification (product-mode Principle 5)
+        # Gate 7: Outcome verification (product-mode Principle 5)
         _product_ctx = (
             flow._session.context.extra.get("product_context")
             if hasattr(flow._session.context, "extra")
@@ -492,7 +474,7 @@ class VerifyingState(FlowState):
         """Check whether the completed work achieves the stated success metric.
 
         product-mode Principle 5: "Define Done by Outcome, Not Output."
-        This is an 8th gate in the gate sweep.  Non-blocking — even a
+        This is the last gate in the gate sweep.  Non-blocking — even a
         'missed' verdict does not prevent session completion (diagnostic only).
 
         Returns a failure string if outcome was missed/partial, or None on pass.

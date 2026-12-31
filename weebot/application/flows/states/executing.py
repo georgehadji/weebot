@@ -26,6 +26,7 @@ from weebot.domain.models.plan import Step, StepStatus
 
 from weebot.application.flows.states._execution_gates import apply_pre_step_gates, _is_auto_mode
 from weebot.application.flows.states._step_outcome import (
+    StepRoute,
     absorb_step_result,
     complete_step,
     error_hooks,
@@ -36,6 +37,7 @@ from weebot.application.flows.states._step_outcome import (
     progress_gate,
     quality_gate,
     route_failure,
+    route_step,
 )
 from weebot.application.flows.states._step_run import record_skill_uses, run_step_command
 
@@ -254,12 +256,16 @@ class ExecutingState(FlowState):
         # The step's own output, carried on the step for the gates and the audit below.
         step = step.model_copy(update={"result": run.result_text or None})
 
-        auto = _is_auto_mode(context) and not run.human_floor
-        # In AUTO a failed step that also asks for help is a failure: nobody will answer.
-        if run.hitl_paused and not (auto and run.execution_failed):
+        route = route_step(
+            failed=run.execution_failed,
+            paused=run.hitl_paused,
+            auto=_is_auto_mode(context),
+            human_floor=run.human_floor,
+        )
+        if route in (StepRoute.PAUSE, StepRoute.COMPLETE_UNASKED):
             logger.info("Step %s paused for human input after %.1fs", step.id, run.elapsed_s)
             await post_task_hooks(context, step, run)
-            if auto:
+            if route is StepRoute.COMPLETE_UNASKED:
                 # AUTO promises no human pauses (an approval floor is the exception), so
                 # the step must not be left WAITING for an answer nobody will type.
                 # Complete it so the plan progresses; the unanswered question stays in the
@@ -278,7 +284,7 @@ class ExecutingState(FlowState):
             pause_for_human(context)
             return
 
-        if run.execution_failed:
+        if route is StepRoute.FAIL:
             await record_skill_uses(context, step, run, passed=False)
             await error_hooks(context, step)
             routed = await route_failure(context, step, run)

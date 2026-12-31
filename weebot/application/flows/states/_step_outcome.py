@@ -15,6 +15,7 @@ state machine's post-step vocabulary is in one file:
 from __future__ import annotations
 
 import logging
+from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 from weebot.application.flows.states._step_retry import retry_step
@@ -115,6 +116,25 @@ def is_code_step(step: Step, events: list[Any] | None = None) -> bool:
                 if e.get("tool_name", "") in _CODE_TOOL_NAMES:
                     return True
     return False
+
+
+class StepRoute(Enum):
+    """Where a step that ran goes next."""
+
+    PAUSE = "pause"  # wait for the human
+    COMPLETE_UNASKED = "complete_unasked"  # AUTO: nobody will answer, so go on without
+    FAIL = "fail"
+    CHECK = "check"  # it ran: the quality, progress and evidence gates decide
+
+
+def route_step(*, failed: bool, paused: bool, auto: bool, human_floor: bool) -> StepRoute:
+    """The route for what a step reported. An approval floor asks a human even in AUTO."""
+    unattended = auto and not human_floor
+    if paused and not unattended:
+        return StepRoute.PAUSE
+    if failed:  # in AUTO also when it asked for help: a failure is not a question
+        return StepRoute.FAIL
+    return StepRoute.COMPLETE_UNASKED if paused else StepRoute.CHECK
 
 
 async def route_failure(

@@ -456,6 +456,18 @@ class Session(BaseModel):
             event = event.model_copy(update={"id": message_id})
         return self.add_event(event)
 
+    def with_prompt(self, text: str) -> Session:
+        """The session holding *text* as the task to run, before any turn has started."""
+        context = self.context.model_copy(update={"last_prompt": text})
+        return self.model_copy(update={"context": context})
+
+    def begin_turn(self, text: str, message_id: str | None = None) -> Session:
+        """Start a turn with the user's *text*: the prompt to run and their message, as one fact.
+
+        Rewind, retry and the chat history find a turn by its message.
+        """
+        return self.with_prompt(text).add_user_message(text, message_id=message_id)
+
     def is_completable(self) -> bool:
         """Return True if this session has all data needed for completion."""
         plan = self.get_last_plan()

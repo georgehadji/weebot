@@ -96,23 +96,19 @@ def _with_prompt(
     execution_mode: str | None = None,
     message_id: str | None = None,
 ) -> Session:
-    """Return a copy of *session* with ``context.last_prompt`` (and optionally
-    ``context.model`` / ``context.execution_mode``) set — ``SessionContext`` is a typed
-    Pydantic model, not a plain dict, so this goes through its own copy/``__setitem__``
-    rather than a ``{**session.context, ...}`` spread (which raises ``TypeError``:
-    ``BaseModel`` doesn't support ``**`` unpacking without a ``keys()`` method).
-
-    The text also joins the conversation as the user's message: rewind, retry and the chat
-    history find a turn by it.
+    """Return *session* with a new turn begun by *text* (and optionally ``context.model`` /
+    ``context.execution_mode`` set) — ``SessionContext`` is a typed Pydantic model, not a
+    plain dict, so this goes through its own copy/``__setitem__`` rather than a
+    ``{**session.context, ...}`` spread (which raises ``TypeError``: ``BaseModel`` doesn't
+    support ``**`` unpacking without a ``keys()`` method).
     """
     new_context = session.context.model_copy(deep=True)
-    new_context["last_prompt"] = text
     if model:
         new_context["model"] = model
     if execution_mode:
         new_context["execution_mode"] = execution_mode
     session = session.model_copy(update={"context": new_context})
-    return session.add_user_message(text, message_id=message_id)
+    return session.begin_turn(text, message_id=message_id)
 
 
 def _with_execution_mode(session: Session, execution_mode: str | None) -> Session:

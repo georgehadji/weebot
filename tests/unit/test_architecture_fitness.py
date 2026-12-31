@@ -2099,6 +2099,21 @@ def test_tool_file_writes_go_through_the_write_rule():
 
 
 
+def test_a_turn_begins_only_in_the_session():
+    """The prompt to run and the user's message are one fact: ``Session.begin_turn`` writes both.
+
+    Setting ``last_prompt`` alone gave a session no message to rewind to, retry or show.
+    """
+    write = re.compile(r"""["']last_prompt["']\s*(?::|\]\s*=(?!=))|\blast_prompt\s*=(?!=)""")
+    offenders = [
+        str(p.relative_to(ROOT.parent))
+        for folder in (ROOT / "interfaces", ROOT / "application" / "use_cases")
+        for p in _walk_py(folder)
+        if write.search(_source(p))
+    ]
+    assert not offenders, "Use Session.begin_turn or Session.with_prompt:\n" + "\n".join(offenders)
+
+
 def test_key_compares_go_through_safe_equals():
     """A raw ``hmac.compare_digest`` on header text raises TypeError for non-ASCII input.
 

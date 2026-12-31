@@ -14,10 +14,10 @@ from weebot.application.agents.executor._cascade import CascadeExecutor
 from weebot.application.ports.approval_port import ApprovalOutcome, ApprovalPort
 from weebot.application.services import tool_approval
 from weebot.application.services.session_cost import SessionCostMeter
-from weebot.application.termination.base import TerminationContext
-from weebot.application.termination.conditions import SessionCostTermination
 from weebot.core.log_context import log_context
 from weebot.domain.models.event import LLMCallCompleted
+from weebot.domain.models.session import Session
+from weebot.domain.models.session_budget import budget_state
 
 
 def _call(session: str, cost: float) -> LLMCallCompleted:
@@ -101,17 +101,6 @@ class TestMeter:
         assert not meter.soft_exceeded("a")
 
 
-class TestTermination:
-    def test_it_fires_at_the_allowance_and_names_budget_exceeded(self):
-        cond = SessionCostTermination()
-        below = cond.check(TerminationContext(session_cost_usd=2.4, session_cost_allowance_usd=2.5))
-        at = cond.check(TerminationContext(session_cost_usd=2.5, session_cost_allowance_usd=2.5))
-        assert not below and at and at.code == "BUDGET_EXCEEDED"
-
-    def test_no_allowance_means_no_limit(self):
-        assert not SessionCostTermination().check(TerminationContext(session_cost_usd=999))
-
-
 class TestSoftLimitDegradesTheCascade:
     def _cascade(self, meter):
         return CascadeExecutor(llm=object(), tools=object(), cost_meter=meter)
@@ -151,12 +140,11 @@ class _Approval(ApprovalPort):
         return self.outcome
 
 
-def _flow(meter, hard=None, grants=0):
+def _flow(meter, hard=None):
     return SimpleNamespace(
         _cost_meter=meter,
         _cost_hard_override=hard,
-        _budget_grants=grants,
-        _session=SimpleNamespace(id="sess"),
+        _session=Session(id="sess"),
         _log=logging.getLogger("test"),
         _pending_budget_request=None,
     )
@@ -200,7 +188,7 @@ class TestHardLimitAsks:
         meter = SessionCostMeter(hard_usd=2.5)
         meter.add("sess", 2.6)
         flow = _flow(meter)
-        assert (await self._gate(flow))[0] == "ok" and flow._budget_grants == 1
+        assert (await self._gate(flow))[0] == "ok" and budget_state(flow._session.context.extra).grants == 1
         assert (await self._gate(flow))[0] == "ok" and len(port.requests) == 1, "5.00 not reached"
         meter.add("sess", 2.5)  # now 5.1 >= 2 x 2.5
         await self._gate(flow)

@@ -22,8 +22,6 @@ class TerminationContext:
     total_tokens: int = 0
     elapsed_seconds: float = 0.0
     last_messages: list[dict[str, Any]] | None = None
-    session_cost_usd: float = 0.0
-    session_cost_allowance_usd: float = 0.0  # the hard limit now in force; 0 = none
 
 
 @dataclass(frozen=True)

@@ -137,8 +137,32 @@ def split_segments(command: str, *, syntax: SegmentSyntax = SegmentSyntax.SHELL)
     SHELL splits on ``;`` ``&&`` ``||`` ``|`` ``&`` and on ``\\n`` / ``\\r``; PYTHON splits on
     the same operators but keeps newlines inside its segment, as before.
     """
+    pairs, quotes_trusted = _split(command, syntax)
+    found = [segment for segment, _operator in pairs]
+    # When the quoting cannot be trusted (unterminated, a bash `\"`, a curly quote PowerShell
+    # reads as a quote, a quote inside a here-string), also judge every piece a split that
+    # ignores quotes gives: a command cannot hide behind them. This only ever asks more.
+    if syntax is SegmentSyntax.SHELL and not quotes_trusted:
+        found += [
+            s.strip() for s in re.split(r"[;&|\r\n]+", command)
+            if s.strip() and s.strip() not in found
+        ]
+    return found
+
+
+def segments_with_operators(command: str) -> list[tuple[str, str]]:
+    """Each non-empty segment of a shell *command* with the operator right after it.
+
+    The operator is ``;`` ``&&`` ``||`` ``|`` ``&``, a line break, or ``""`` at the end. The
+    ``&`` of a redirect (``2>&1``) counts as an operator too: a caller that cares must look.
+    """
+    return _split(command, SegmentSyntax.SHELL)[0]
+
+
+def _split(command: str, syntax: SegmentSyntax) -> tuple[list[tuple[str, str]], bool]:
+    """The (segment, operator after it) pairs, and whether the quoting can be trusted."""
     separators = ";&|\r\n" if syntax is SegmentSyntax.SHELL else ";&|"
-    segments: list[str] = []
+    pairs: list[tuple[str, str]] = []
     buf: list[str] = []
     state: str | None = None
     escaped_quote = False
@@ -150,26 +174,18 @@ def split_segments(command: str, *, syntax: SegmentSyntax = SegmentSyntax.SHELL)
             buf.append(ch)
             escaped_quote |= state is None and command[i : i + 2] in ('\\"', "\\'")
         else:
-            segments.append("".join(buf))
+            operator = command[i : i + 2] if command[i : i + 2] in ("&&", "||") else ch
+            pairs.append(("".join(buf).strip(), operator))
             buf = []
-            if command[i : i + 2] in ("&&", "||"):
-                skip_to = i + 2
-    segments.append("".join(buf))
-    found = [s.strip() for s in segments if s.strip()]
-    # When the quoting cannot be trusted (unterminated, a bash `\"`, a curly quote PowerShell
-    # reads as a quote, a quote inside a here-string), also judge every piece a split that
-    # ignores quotes gives: a command cannot hide behind them. This only ever asks more.
-    if syntax is SegmentSyntax.SHELL and (
+            skip_to = i + len(operator)
+    pairs.append(("".join(buf).strip(), ""))
+    quotes_trusted = not (
         state in ("'", '"')
         or escaped_quote
         or _CURLY.search(command)
         or any(m[1] in m[2] for m in _HERE_STRING.finditer(command))
-    ):
-        found += [
-            s.strip() for s in re.split(r"[;&|\r\n]+", command)
-            if s.strip() and s.strip() not in found
-        ]
-    return found
+    )
+    return [pair for pair in pairs if pair[0]], quotes_trusted
 
 
 _CURLY_QUOTES = {0x2018: 39, 0x2019: 39, 0x201A: 39, 0x201B: 39, 0x201C: 34, 0x201D: 34, 0x201E: 34}

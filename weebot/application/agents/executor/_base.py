@@ -86,12 +86,8 @@ class ExecutorAgent:
         harness_instruction_block: str | None = None,  # Self-Harness behavioural instructions
         middleware_chain: MiddlewareChain | None = None,  # MiddlewareChain — interceptor pipeline
         state_repo: StateRepositoryPort | None = None,  # State repository for user profile etc.
-        tracing_port: (
-            Any | None
-        ) = None,  # TracingPort — OTEL distributed tracing (ARCH-AUDIT-V2 B2)
-        trajectory_config: (
-            Any | None
-        ) = None,  # TrajectoryConfig — Trajectory Regulation Layer (Tier 1.3)
+        tracing_port: Any | None = None,  # TracingPort — OTEL tracing (ARCH-AUDIT-V2 B2)
+        trajectory_config: Any | None = None,  # Trajectory Regulation Layer (Tier 1.3)
         session_constraints: str | None = None,  # Pre-rendered SessionConstraintRegistry.render()
         llm_pool: LLMPool | None = None,  # Global LLM concurrency bound -- see llm_pool.py
         provider_account: ProviderAccountPort | None = None,  # Credit check + live rescue
@@ -113,6 +109,8 @@ class ExecutorAgent:
         prompt_prefix: PromptPrefixStore | None = None,
         # Shared AdaptiveCapabilityRouter: ranks models per step and learns from outcomes.
         acr_router: Any | None = None,
+        # The conversation to start from; None = empty. `execute_step` clears it.
+        conversation_buffer: deque[dict[str, Any]] | None = None,
     ):
         self._acr_router = acr_router
         self._spillover_store = spillover_store
@@ -158,7 +156,9 @@ class ExecutorAgent:
         self._system_prompt: str | None = None
         # (session, scope) -> the system prompt's stable parts, built at the first step (H10)
         self._frozen_system: OrderedDict[tuple[str, str], tuple[str, str]] = OrderedDict()
-        self._conversation_buffer: deque[dict[str, Any]] = deque(maxlen=max_context_turns)
+        self._conversation_buffer: deque[dict[str, Any]] = (
+            deque(maxlen=max_context_turns) if conversation_buffer is None else conversation_buffer
+        )
         self._facts: dict[str, Any] = {}
         self._should_terminate = False
         # Token tracking + auto-compress
@@ -545,9 +545,7 @@ class ExecutorAgent:
             for event in turn.events:
                 yield event
             if turn.stop:
-                # The reason the model could not answer; without it the step reads as completed.
-                errors = [e.error for e in turn.events if isinstance(e, ErrorEvent)]
-                loop_error = errors[-1] if errors else loop_error
+                loop_error = turn.error or "The model gave no answer for this step."
                 break
 
             if turn.thought:
