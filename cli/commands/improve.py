@@ -106,7 +106,7 @@ def improve_propose(target_file: str, goal: str) -> None:
         return patch
 
     patch = asyncio.run(_run())
-    console.print(patch.diff or "(no diff)")
+    click.echo(patch.diff or "(no diff)")  # as in `show`
     console.print(
         f"Held as pending: {patch.id} (validation {patch.validation_score:.2f}). "
         f"Apply with: improve apply {patch.id}"

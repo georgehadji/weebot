@@ -58,6 +58,10 @@ async def test_a_job_stored_a_day_late_is_corrected_on_load(tmp_path):
         ("curl -X POST -o out.tar.gz http://pypi.org/x", {"pypi.org"}),
         ("curl --resolve", set()),
         ("curl -uxavier:pw.d http://pypi.org/x", {"pypi.org"}),
+        ("curl -x 1.2.3.4:80 http://pypi.org/x", {"pypi.org", "1.2.3.4:80"}),
+        ("curl --proxy=1.2.3.4:80 http://pypi.org/x", {"pypi.org", "1.2.3.4:80"}),
+        ("curl http://pypi.org/x 1.2.3.4/y", {"pypi.org", "1.2.3.4"}),
+        ("nc pypi.org 80", {"pypi.org"}),
     ],
 )
 def test_curl_routes(command, hosts):

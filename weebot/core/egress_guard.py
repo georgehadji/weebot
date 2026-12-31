@@ -394,8 +394,10 @@ def _destination(word: str, *, bare_label_ok: bool) -> str | None:
     name, _, tail = host.partition(":")
     if not tail.isdigit() and not host.startswith("["):
         host = name  # scp's `host:path`
-    if not _HOSTNAME_RE.match(host) or not re.search(r"[A-Za-z]", host):
+    if not _HOSTNAME_RE.match(host):
         return None
+    if not re.search(r"[A-Za-z]", host):  # digits only: an address (`1.2.3.4:80`), or a count
+        return host if "." in host and _literal_ip(_host_only(host)) else None
     if "." not in host and not host.startswith("[") and not bare_label_ok:
         return None
     return host.lower()

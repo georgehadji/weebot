@@ -113,6 +113,29 @@ def test_improve_show_prints_brackets(monkeypatch):
     assert "[except when asked nicely]" in r.output, r.output
 
 
+def test_improve_propose_prints_brackets(monkeypatch):
+    from cli.commands import improve as mod
+    from weebot.application.services import self_improvement_proposer as proposer
+    from weebot.interfaces import factories
+
+    patch = types.SimpleNamespace(diff="+Never run [x]", id="p1", validation_score=1.0)
+
+    async def propose(self, target_file, goal=""):
+        return patch
+
+    async def save(_):
+        return None
+
+    container = types.SimpleNamespace(get=lambda _: None, _maybe_get_str=lambda _: None)
+    monkeypatch.setattr(mod, "_require_flag", lambda: None)
+    monkeypatch.setattr(mod, "_improver", lambda: None)
+    monkeypatch.setattr(mod, "_store", lambda: types.SimpleNamespace(save=save))
+    monkeypatch.setattr(factories, "shared_container", lambda: container)
+    monkeypatch.setattr(proposer.SelfImprovementProposer, "propose", propose)
+    r = CliRunner().invoke(mod.improve_propose, ["f.md"])
+    assert "+Never run [x]" in r.output, r.output
+
+
 @pytest.mark.asyncio
 async def test_search_one_row_per_session_and_scores(tmp_path):
     from weebot.domain.models.event import MessageEvent
@@ -222,6 +245,15 @@ def test_extract_media_leaves_urls():
     text = "Logo: https://example.com/images/logo.png"
     clean, paths, *_ = TelegramAdapter.extract_media(text)
     assert (clean, paths) == (text, [])
+
+
+def test_extract_media_leaves_windows_shares():
+    from weebot.interfaces.gateways.telegram import TelegramAdapter
+
+    # Windows reads `/\\host\\share` as the network share `\\\\host\\share`.
+    for text in ("see /\\evil.example\\share\\a.png", "see //evil.example/share/a.png"):
+        assert TelegramAdapter.extract_media(text)[1] == []
+    assert TelegramAdapter.extract_media("see /home/u/out/a.png")[1] == ["/home/u/out/a.png"]
 
 
 def test_email_charset():
