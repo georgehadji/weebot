@@ -326,55 +326,99 @@ _HOSTNAME_RE = re.compile(
     r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)(?::\d+)?$"
 )
 
-# A verb that opens a connection, and the options after it that take a value (a file, a
-# header, a count) and so are not a destination. Only options that always take a value are
-# listed: skipping the word after an option that does not would hide a host.
-_CURL_VALUES = frozenset({
-    "-o", "--output", "-d", "--data", "--data-raw", "--data-binary", "--data-urlencode",
-    "-H", "--header", "-X", "--request", "-u", "--user", "-A", "--user-agent", "-e",
-    "--referer", "-F", "--form", "-T", "--upload-file", "-b", "--cookie", "-c", "--cookie-jar",
-    "-K", "--config", "-w", "--write-out", "-m", "--max-time", "--connect-timeout", "--retry",
-    "--cacert", "--cert", "--key", "-D", "--dump-header",
-})
-_WGET_VALUES = frozenset({
-    "-O", "--output-document", "-P", "--directory-prefix", "-t", "--tries", "-T", "--timeout",
-    "-e", "-U", "--user-agent", "--header", "--post-data", "--post-file", "-o", "-a",
-})
-_POWERSHELL_VALUES = frozenset({
-    "-outfile", "-method", "-body", "-headers", "-contenttype", "-infile", "-useragent",
-    "-timeoutsec", "-credential", "-destination", "-maximumredirection", "-retrycount",
-    "-transferencoding", "-port", "-count", "-timeoutseconds", "-informationlevel", "-type",
-})
-_SSH_VALUES = frozenset({
-    "-p", "-i", "-l", "-o", "-F", "-c", "-m", "-E", "-b", "-D", "-L", "-R", "-P", "-S",
-})
-_NC_VALUES = frozenset({"-p", "-w", "-q", "-i"})
-_PING_VALUES = frozenset({"-n", "-c", "-w", "-i", "-s", "-W", "-l"})
-_DNS_VALUES = frozenset({"-p", "-t", "-q", "-c", "-type", "-port"})
-# verb -> (options with a value, may a bare word without a dot be the host?)
-_HOST_VERBS: dict[str, tuple[frozenset[str], bool]] = {
-    "curl": (_CURL_VALUES, False),
-    "wget": (_WGET_VALUES, False),
-    "scp": (_SSH_VALUES, False),
-    "sftp": (_SSH_VALUES, False),
-    "rsync": (_SSH_VALUES, False),
-    "ssh": (_SSH_VALUES, True),
-    "ftp": (frozenset(), True),
-    "telnet": (frozenset(), True),
-    "nc": (_NC_VALUES, True),
-    "ncat": (_NC_VALUES, True),
-    "netcat": (_NC_VALUES, True),
-    "ping": (_PING_VALUES, True),
-    "nslookup": (_DNS_VALUES, True),
-    "dig": (_DNS_VALUES, True),
-    **{
-        verb: (_POWERSHELL_VALUES, True)
-        for verb in (
+# An assignment that reroutes what follows: `https_proxy=h:80 curl ...`, `$env:ALL_PROXY = "h"`.
+_PROXY_ENV_RE = re.compile(
+    r"""\b(?:https?|ftp|all)_proxy["']?\s*[=,]\s*(?!["']?\w+://)["']?([^\s"';&|]+)""", re.I
+)
+
+
+class _Role(Enum):
+    """What the value of an option means for where the call goes. Unlisted options are switches:
+    the word after one is still checked as a host, so an unknown option can only add a question.
+    """
+
+    VALUE = "value"  # a file, a header, a count: not a destination
+    ROUTE = "route"  # a host the call goes to
+    ROUTE_MAP = "route_map"  # curl's `a:443:h:443` and `a:443:1.2.3.4`
+    SETTING = "setting"  # `name=value`, where some names reroute the call
+    OPAQUE = "opaque"  # the target is in a file or a socket this guard cannot read
+
+
+@dataclass(frozen=True)
+class _Verb:
+    """A command that opens a connection, and its options."""
+
+    options: dict[str, _Role]
+    bare_label_ok: bool = False  # may a bare word without a dot be the host?
+    powershell: bool = False  # options are case-insensitive and may be written `-Name:value`
+
+
+def _options(**roles: str) -> dict[str, _Role]:
+    return {flag: _Role(role) for role, flags in roles.items() for flag in flags.split()}
+
+
+_CURL = _Verb(_options(
+    value="-o --output -d --data --data-raw --data-binary --data-urlencode --data-ascii --json "
+    "-H --header -X --request -u --user -A --user-agent -e --referer -F --form -T --upload-file "
+    "-b --cookie -c --cookie-jar -w --write-out -m --max-time --connect-timeout --retry --cacert "
+    "-E --cert --key -D --dump-header -C --continue-at -P --ftp-port -Q --quote -r --range -t "
+    "--telnet-option -U --proxy-user -Y --speed-limit -y --speed-time -z --time-cond",
+    route="--url -x --proxy --preproxy --socks4 --socks4a --socks5 --socks5-hostname --doh-url "
+    "--dns-servers",
+    route_map="--connect-to --resolve",
+    opaque="-K --config --unix-socket --abstract-unix-socket",
+))
+_WGET = _Verb(_options(
+    value="-O --output-document -P --directory-prefix -t --tries -T --timeout -U --user-agent "
+    "--header --post-data --post-file --body-data --body-file -o -a",
+    setting="-e --execute",
+    opaque="-i --input-file --config",
+))
+_SSH_OPTIONS = _options(
+    value="-p -i -l -c -m -E -b -D -L -R -P -S", route="-J -W", setting="-o", opaque="-F"
+)
+_NC = _Verb(_options(value="-p -w -q -i -X", route="-x --proxy"), bare_label_ok=True)
+_DNS = _Verb(_options(value="-p -t -q -c -type -port"), bare_label_ok=True)
+_POWERSHELL = _Verb(
+    _options(
+        value="-outfile -method -body -headers -contenttype -infile -useragent -timeoutsec "
+        "-credential -destination -maximumredirection -retrycount -transferencoding -port "
+        "-count -timeoutseconds -informationlevel -type",
+        route="-uri -proxy -source -computername",
+    ),
+    bare_label_ok=True,
+    powershell=True,
+)
+_HOST_VERBS: dict[str, _Verb] = {
+    "curl": _CURL,
+    "wget": _WGET,
+    "scp": _Verb(_SSH_OPTIONS),
+    "sftp": _Verb(_SSH_OPTIONS),
+    "ssh": _Verb(_SSH_OPTIONS, bare_label_ok=True),
+    "rsync": _Verb(_options(value="-f -M -B -T --port", opaque="-e --rsh")),
+    "ftp": _Verb({}, bare_label_ok=True),
+    "telnet": _Verb({}, bare_label_ok=True),
+    "nc": _NC,
+    "ncat": _NC,
+    "netcat": _NC,
+    "ping": _Verb(_options(value="-n -c -w -i -s -W -l"), bare_label_ok=True),
+    "nslookup": _DNS,
+    "dig": _DNS,
+    **dict.fromkeys(
+        (
             "iwr", "irm", "invoke-webrequest", "invoke-restmethod", "start-bitstransfer",
             "test-netconnection", "tnc", "test-connection", "resolve-dnsname",
-        )
-    },
+        ),
+        _POWERSHELL,
+    ),
 }
+# A command that runs the command after it.
+_WRAPPERS = frozenset({
+    "sudo", "env", "timeout", "nohup", "time", "command", "exec", "nice", "xargs",
+})
+_ASSIGNMENT_RE = re.compile(r"^\w+=")
+_REDIRECT_RE = re.compile(r"^\d?(?:>>?|<)(?P<target>.*)$")
+_REROUTING_SETTING_RE = re.compile(r"proxy|hostname|include|command|input|config|base", re.I)
 
 
 def _destination(word: str, *, bare_label_ok: bool) -> str | None:
@@ -384,13 +428,15 @@ def _destination(word: str, *, bare_label_ok: bool) -> str | None:
     allowlist knows it, so it asks, which is the point.
     """
     word = word.strip("'\"")
-    if not word or word[0] in "-.~/@\\" or "://" in word or re.match(r"^[A-Za-z]:[\\/]", word):
+    if re.match(r"^\w[\w+.-]*://", word):  # any scheme: curl also speaks gopher, dict, telnet
+        word = re.split(r"[/?#]", word.split("://", 1)[1], maxsplit=1)[0]
+    if not word or word[0] in "-.~/@\\" or re.match(r"^[A-Za-z]:[\\/]", word):
         return None
     if any(c in word for c in "$(`"):
         return word
     if "@" in word:
         word = word.rsplit("@", 1)[1]
-    host = re.split(r"[/?#]", word, maxsplit=1)[0]
+    host = re.split(r"[/?#]", word, maxsplit=1)[0].rstrip(")}")
     name, _, tail = host.partition(":")
     if not tail.isdigit() and not host.startswith("["):
         host = name  # scp's `host:path`
@@ -403,63 +449,91 @@ def _destination(word: str, *, bare_label_ok: bool) -> str | None:
     return host.lower()
 
 
-# A curl option that sends the request elsewhere, with its value attached or as the next word:
-# `--proxy=h`, `-xh`, `-sxh`, `--connect-to a:443:h:443`, `--resolve a:443:1.2.3.4`. Only
-# switches may stand before the `x`: in `-uxavier:pw` it belongs to the value of `-u`.
-_CURL_ROUTE = re.compile(
-    r"^(?:--(?:url|proxy|preproxy|socks\w*)=|-[#0-9BGIJLNOSafgijklnpqsv]*x=?)(?P<host>.+)$"
-    r"|^--(?P<map>connect-to|resolve)(?:=(?P<value>.+))?$"
-)
+def _read_option(verb: _Verb, word: str) -> tuple[str, _Role | None, str | None]:
+    """(flag, what its value means, the value when it is attached to the flag)."""
+    if verb.powershell:
+        flag, colon, value = word.partition(":")
+        return flag.lower(), verb.options.get(flag.lower()), value if colon else None
+    flag, equals, value = word.partition("=")
+    if role := verb.options.get(flag):
+        return flag, role, value if equals else None
+    if word.startswith("--"):  # curl and wget take a shortened name: `--conf`
+        full = next((o for o in verb.options if len(flag) > 3 and o.startswith(flag)), "")
+        return flag, verb.options.get(full), value if equals else None
+    for at, letter in enumerate(word[1:], start=2):  # `-sKfile`: switches, then one value
+        if role := verb.options.get(f"-{letter}"):
+            return f"-{letter}", role, word[at:].removeprefix("=") or None
+    return word, None, None
 
 
-def _curl_routes(word: str, following: str) -> list[str]:
-    """The hosts a curl option redirects the request to; the real server, not the URL's name."""
-    match = _CURL_ROUTE.match(word)
-    if match is None:
+def _route_hosts(role: _Role, value: str) -> list[str]:
+    """The hosts in an option's value; empty when it reroutes the call to where we cannot see."""
+    value = value.strip("'\"")
+    if role is _Role.ROUTE:
+        found = [_destination(v, bare_label_ok=True) for v in value.split(",")]
+        return [] if None in found else [h for h in found if h]
+    if role is _Role.ROUTE_MAP and not value.startswith("[") and value.count(":") >= 2:
+        # The real server, not the URL's name; `--connect-to` puts a port after it.
+        target = value.split(":", 2)[2]
+        return [re.sub(r"(?<=[\w\]]):\d+$", "", t).lower() for t in target.split(",") if t]
+    return []
+
+
+def _option_hosts(verb: str, flag: str, role: _Role, value: str) -> list[str]:
+    if role is _Role.VALUE:
         return []
-    if match["map"] is None:
-        host = _destination(match["host"], bare_label_ok=True)
-        return [host] if host else []
-    parts = (match["value"] or following).strip("'\"").split(":", 2)
-    target = parts[2] if len(parts) == 3 else ""
-    if match["map"] == "connect-to":
-        target = target.rsplit(":", 1)[0]
-    return [t.lower() for t in target.split(",") if t]
+    if role is _Role.SETTING and not _REROUTING_SETTING_RE.search(value):
+        return []
+    # What cannot be read is named as the target, so it asks, and `rememberable` refuses it.
+    return _route_hosts(role, value) or [f"{verb} {flag} {value}"]
+
+
+def _verb_name(word: str) -> str:
+    """`/usr/bin/curl`, `(curl`, `x=$(curl` and `curl.exe` are all curl."""
+    return re.split(r"[\\/(={$`]", word.strip("&.\"'"))[-1].lower().removesuffix(".exe")
+
+
+def _find_verb(words: list[str]) -> int | None:
+    """Where the command that opens the connection stands: first, but for `A=1`, `sudo`, `env`."""
+    wrapped = False
+    for index, word in enumerate(words):
+        name = _verb_name(word)
+        if name in _HOST_VERBS:
+            return index
+        wrapped = wrapped or name in _WRAPPERS
+        if not wrapped and not _ASSIGNMENT_RE.match(word):
+            return None
+    return None
 
 
 def _bare_hosts(segment: str) -> list[str]:
     from weebot.core.shell_segments import tokenize
 
     words = [w.text for w in tokenize(segment)]
-    if not words:
+    if not words:  # its quotes do not balance for us; the shell may still run it
+        raw = segment.split()
+        start = _find_verb(raw)
+        return [] if start is None else [f"{_verb_name(raw[start])} (unreadable quotes)"]
+    start = _find_verb(words)
+    if start is None:
         return []
-    verb = words[0].strip("&.\"'").lower().removesuffix(".exe")
-    spec = _HOST_VERBS.get(verb)
-    if spec is None:
-        return []
-    value_flags, bare_label_ok = spec
-    powershell = value_flags is _POWERSHELL_VALUES  # its options are case-insensitive
+    name = _verb_name(words[start])
+    verb = _HOST_VERBS[name]
     hosts: list[str] = []
-    positionals = 0
-    skip = False
-    for index, word in enumerate(words[1:], start=1):
-        if verb == "curl":
-            hosts += _curl_routes(word, words[index + 1] if index + 1 < len(words) else "")
-        if skip:
-            skip = False
-            continue
-        if word.startswith((">", "<", "1>", "2>")):
-            break
-        if word.startswith("-"):
-            flag = word.lower() if powershell else word
-            if flag.startswith("--url=") and (host := _destination(word[6:], bare_label_ok=True)):
+    first = True
+    rest = iter(words[start + 1 :])
+    for word in rest:
+        if redirect := _REDIRECT_RE.match(word):
+            if not redirect["target"]:
+                next(rest, None)
+        elif word.startswith("-"):
+            flag, role, value = _read_option(verb, word)
+            if role is not None and (value or (value := next(rest, None))) is not None:
+                hosts += _option_hosts(name, flag, role, value)
+        else:
+            if host := _destination(word, bare_label_ok=verb.bare_label_ok and first):
                 hosts.append(host)
-            skip = flag in value_flags
-            continue
-        host = _destination(word, bare_label_ok=bare_label_ok and positionals == 0)
-        if host:
-            hosts.append(host)
-        positionals += 1
+            first = False
     return hosts
 
 
@@ -472,6 +546,8 @@ def _ordered_hosts(command: str, *, bare: bool = True) -> list[str]:
         found.append(match.group(1).rsplit("@", 1)[-1].lower())
     found += [m.group(1).lower() for m in _UNC_HOST_RE.finditer(command)]
     if bare:
+        for match in _PROXY_ENV_RE.finditer(command):
+            found.append(_destination(match.group(1), bare_label_ok=True) or match.group(0))
         for segment in split_segments(command):
             found += _bare_hosts(segment)
     return list(dict.fromkeys(found))
@@ -492,6 +568,14 @@ def extract_hosts(command: str, *, bare: bool = True) -> frozenset[str]:
 # ---------------------------------------------------------------------------
 
 
+def rememberable(recipient: str | None) -> str | None:
+    """*recipient* when it can be approved for good, else None.
+
+    A shell variable, or a file an option reads its target from, can mean another host next time.
+    """
+    return None if not recipient or re.search(r"[\s$(`]", recipient) else recipient
+
+
 class RecipientAllowlist:
     """Persistent allowlist of previously approved egress recipients.
 
@@ -506,7 +590,7 @@ class RecipientAllowlist:
         self._load()
 
     def is_known(self, stable_id: str) -> bool:
-        return stable_id.lower() in self._allowed
+        return rememberable(stable_id) is not None and stable_id.lower() in self._allowed
 
     def approve(self, stable_id: str) -> None:
         self._allowed[stable_id.lower()] = time.time()
@@ -712,8 +796,8 @@ class EgressGuard:
 
     def approve_recipient(self, stable_id: str) -> None:
         """Persist a recipient as approved (called after human approval)."""
-        if self._is_internal(stable_id):
-            _log.warning("egress_guard: %s is an internal target, not stored as always", stable_id)
+        if self._is_internal(stable_id) or not rememberable(stable_id):
+            _log.warning("egress_guard: %s is not one fixed public host, not stored", stable_id)
             return
         self._allowlist.approve(stable_id)
 

@@ -375,11 +375,14 @@ class GatewayAdapter(ABC):
         # Documents can hold secrets (a credentials .json named in a reply was
         # uploaded): attach them only from inside the project (F76).
         from weebot.core import output_path as _op
+        from weebot.core.shell_segments import is_network_share
 
         document_extensions = {".pdf", ".docx", ".xlsx", ".csv", ".json", ".yaml", ".yml",
                                ".md", ".txt"}
         valid_paths = []
         for p in paths:
+            if is_network_share(p):  # before anything resolves it
+                continue
             ext = Path(p).suffix.lower()
             if ext in document_extensions and not Path(p).resolve().is_relative_to(
                 _op._PROJECT_ROOT
