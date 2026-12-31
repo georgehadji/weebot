@@ -80,7 +80,8 @@ unit_coverage_floor = 64
 # 101 -> 96 with wave 6 G4: the unwired observability modules were deleted.
 # 96 -> 95 with D4 slice 7.
 # 95 -> 94 with D4 slice 10 deletions.
-silent_except_handlers = 90
+# 90 -> 89: kill_process_tree logs a missing process group instead of passing.
+silent_except_handlers = 89
 
 # Blocking calls inside `async def`.
 # 29 -> 25 with plan Phase 4: the linter skips awaited calls (four async
