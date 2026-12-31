@@ -20,7 +20,7 @@ from weebot.tools.tool_installer import ToolInstaller
 class _Proc:
     returncode = 0
 
-    async def communicate(self):
+    async def communicate(self, stdin=None):
         return b"installed", b""
 
 

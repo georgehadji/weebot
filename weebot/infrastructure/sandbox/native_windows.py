@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import shutil
 import subprocess
@@ -11,10 +10,10 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
 
 from weebot.config.secret_accessor import SecretAccessor
 from weebot.core.child_env import build_child_env
+from weebot.core.process_lifecycle import kill_process_tree, kill_tree_and_wait
 from weebot.infrastructure.adapters.platform_encoding import safe_decode
 from weebot.application.ports.sandbox_port import (
     SandboxCapability,
@@ -136,20 +135,6 @@ def psutil_memory_monitor(
         pass
 
 
-def _kill_tree(proc: Any) -> None:
-    """Kill *proc* and what it started: a child left behind holds the pipes, and the wait hangs."""
-    children: list[Any] = []
-    try:
-        import psutil
-
-        children = psutil.Process(proc.pid).children(recursive=True)
-    except Exception as exc:  # psutil missing, or the process already ended
-        logger.debug("no process tree for %s: %s", proc.pid, exc)
-    for process in (proc, *children):
-        with contextlib.suppress(Exception):
-            process.kill()
-
-
 def spawn_error(exc: Exception) -> str:
     """Why a process did not start, never blank (some exceptions have no message)."""
     return f"Failed to start process: {type(exc).__name__}: {exc}".rstrip(": ")
@@ -268,6 +253,7 @@ class NativeWindowsSandbox(SandboxPort):
                 stderr=asyncio.subprocess.PIPE,
                 cwd=str(working_dir) if working_dir is not None else None,
                 env=merged_env,
+                start_new_session=True,
             )
         except NotImplementedError:
             # This event loop cannot start subprocesses (uvicorn --reload builds a
@@ -299,14 +285,11 @@ class NativeWindowsSandbox(SandboxPort):
         try:
             stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except TimeoutError:
-            _kill_tree(proc)
-            # Bounded: a detached grandchild can still hold the pipes open.
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(proc.wait(), timeout=5)
+            await kill_tree_and_wait(proc)
             return self._timed_out(timeout, t_start)
         except asyncio.CancelledError:
             # A cancelled run must not leave its command running until the timeout.
-            _kill_tree(proc)
+            await kill_tree_and_wait(proc)
             raise
         finally:
             stop_event.set()
@@ -336,7 +319,7 @@ class NativeWindowsSandbox(SandboxPort):
             # The worker thread cannot be cancelled, but its process can be killed. One
             # not yet started when the cancel came still ends at its timeout.
             for proc in started:
-                _kill_tree(proc)
+                await asyncio.to_thread(kill_process_tree, proc)
             raise
 
     def _execute_blocking(
@@ -357,6 +340,7 @@ class NativeWindowsSandbox(SandboxPort):
                 stderr=subprocess.PIPE,
                 cwd=str(working_dir) if working_dir is not None else None,
                 env=env,
+                start_new_session=True,
             )
         except Exception as e:
             return SandboxResult(
@@ -380,9 +364,9 @@ class NativeWindowsSandbox(SandboxPort):
         try:
             stdout_b, stderr_b = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            _kill_tree(proc)
-            # wait(), not communicate(): kill() ends only this process on Windows, and a
-            # child it started can hold the pipes open, so reading them may never end.
+            kill_process_tree(proc)
+            # wait(), not communicate(): a detached child can still hold the pipes open, so
+            # reading them may never end.
             proc.wait()
             return self._timed_out(timeout, t_start)
         finally:

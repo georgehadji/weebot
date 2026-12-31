@@ -31,6 +31,7 @@ import re
 import shutil
 from pathlib import Path
 from typing import Any, ClassVar
+from weebot.core.process_lifecycle import communicate_or_kill
 from weebot.domain.models.output_trust import OutputTrust
 
 from pydantic import PrivateAttr
@@ -220,14 +221,13 @@ class RemotionVideoTool(BaseTool):
         proc = await asyncio.create_subprocess_exec(
             node, str(_RENDER_SCRIPT), cwd=str(host), env=_child_env(),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, start_new_session=True,
         )
         try:
-            out, err = await asyncio.wait_for(
-                proc.communicate(json.dumps(request).encode("utf-8")), timeout=_TIMEOUT_S
+            out, err = await communicate_or_kill(
+                proc, _TIMEOUT_S, json.dumps(request).encode("utf-8")
             )
         except TimeoutError:
-            proc.kill()
             logger.warning("remotion %s timed out", request["action"])
             raise _RemotionError(
                 f"remotion {request['action']} timed out after {_TIMEOUT_S} s"

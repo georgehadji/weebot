@@ -19,6 +19,7 @@ from typing import Any, ClassVar
 from pydantic import PrivateAttr
 
 from weebot.config.tool_config import DEFAULT_TOOL_CONFIG, ToolConfig
+from weebot.core.process_lifecycle import communicate_or_kill
 from weebot.domain.models.output_trust import OutputTrust
 from weebot.tools.base import BaseTool, ToolResult
 
@@ -92,15 +93,17 @@ class ToolInstaller(BaseTool):
         logger.info("install_tool: %s %s %s", source, package, version or "(latest)")
         try:
             proc = await asyncio.create_subprocess_exec(
-                *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                *argv,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
             )
         except OSError as exc:
             logger.warning("install_tool: could not start %s: %s", source, exc)
             return ToolResult(output="", error=f"Could not start {source}: {exc}")
         try:
-            out, err = await asyncio.wait_for(proc.communicate(), timeout=_TIMEOUT_S)
+            out, err = await communicate_or_kill(proc, _TIMEOUT_S)
         except TimeoutError:
-            proc.kill()
             logger.warning("install_tool: %s %s timed out", source, package)
             return ToolResult(output="", error=f"{source} install timed out after {_TIMEOUT_S}s")
 

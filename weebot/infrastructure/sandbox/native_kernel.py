@@ -28,6 +28,7 @@ from weebot.application.ports.kernel_port import (
     RpcHandler,
 )
 from weebot.application.ports.sandbox_port import SandboxConfig
+from weebot.core.process_lifecycle import kill_process_tree
 from weebot.infrastructure.sandbox.native_windows import (
     sandbox_child_env,
     psutil_memory_monitor,
@@ -127,6 +128,7 @@ class NativeKernel(KernelPort):
             encoding="utf-8",
             errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            start_new_session=True,
         )
 
     async def exec(
@@ -236,15 +238,11 @@ class NativeKernel(KernelPort):
             await self._kill(running)
 
     @staticmethod
-    def _terminate(running: _Running) -> None:
-        """Ask the OS to end the process now; never waits."""
-        running.stop_monitor.set()
-        with contextlib.suppress(OSError):
-            running.proc.kill()
-
-    @staticmethod
     def _reap(running: _Running) -> None:
-        """Wait for the process and release its pipes; blocks, so not on the event loop."""
+        """End the process and what it started, and release its pipes; blocks, so not on the
+        event loop."""
+        running.stop_monitor.set()
+        kill_process_tree(running.proc)
         with contextlib.suppress(OSError, subprocess.TimeoutExpired):
             running.proc.wait(timeout=5)
         for stream in (running.proc.stdin, running.proc.stdout):
@@ -252,10 +250,9 @@ class NativeKernel(KernelPort):
                 stream.close()
 
     async def _kill(self, running: _Running) -> None:
-        self._terminate(running)
         await asyncio.to_thread(self._reap, running)
 
     def _discard(self, running: _Running) -> None:
         """End the process without waiting; for paths that must not block or may be cancelled."""
-        self._terminate(running)
-        asyncio.get_running_loop().run_in_executor(None, self._reap, running)
+        # Its own thread: the pool's may all be waiting for a kernel to answer.
+        threading.Thread(target=self._reap, args=(running,)).start()

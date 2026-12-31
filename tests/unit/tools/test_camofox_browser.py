@@ -174,9 +174,7 @@ def test_shutdown_stops_the_browser_before_killing_node(monkeypatch):
     class _Proc:
         returncode = None
 
-        def kill(self):
-            calls.append(("kill",))
-
+    monkeypatch.setattr(cb, "kill_process_tree", lambda proc: calls.append(("kill",)))
     server = {"proc": _Proc(), "base": "http://127.0.0.1:1", "admin": "adm"}
     monkeypatch.setattr(cb, "_SERVER", server)
     monkeypatch.setattr(

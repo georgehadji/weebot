@@ -35,6 +35,7 @@ import shutil
 import socket
 from pathlib import Path
 from typing import Any, ClassVar
+from weebot.core.process_lifecycle import kill_process_tree
 from weebot.domain.models.output_trust import OutputTrust
 from urllib.parse import urlsplit
 
@@ -119,7 +120,7 @@ def _stop_server() -> None:
         httpx.post(f"{server['base']}/stop", headers={"x-admin-key": server["admin"]}, timeout=10)
     except httpx.HTTPError as exc:
         logger.warning("camofox /stop failed, killing the server anyway: %s", exc)
-    proc.kill()
+    kill_process_tree(proc)
 
 
 async def _ensure_server(config: ToolConfig | None) -> tuple[str, str]:
@@ -141,7 +142,7 @@ async def _ensure_server(config: ToolConfig | None) -> tuple[str, str]:
         try:
             proc = await asyncio.create_subprocess_exec(
                 node, str(script), cwd=str(script.parent), env=_server_env(port, key, admin),
-                stdout=sink, stderr=sink,
+                stdout=sink, stderr=sink, start_new_session=True,
             )
         finally:
             sink.close()

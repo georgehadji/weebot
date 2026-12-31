@@ -22,6 +22,7 @@ from typing import Any, ClassVar
 from pydantic import BaseModel, Field, PrivateAttr
 
 from weebot.config.tool_config import ToolConfig, resolve_setting
+from weebot.core.process_lifecycle import communicate_or_kill
 from weebot.domain.models.output_trust import OutputTrust
 from weebot.tools.base import BaseTool, ToolResult
 
@@ -186,18 +187,17 @@ class YouTubeDownloadTool(BaseTool):
         logger.info("Downloading video: %s", url[:60])
         try:
             proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
             )
         except OSError as exc:
             logger.warning("Could not start Yoinks: %s", exc)
             return None, f"Could not start Yoinks: {exc}"
         try:
-            stdout, stderr = await asyncio.wait_for(
-                proc.communicate(), timeout=_DOWNLOAD_TIMEOUT_SEC
-            )
+            stdout, stderr = await communicate_or_kill(proc, _DOWNLOAD_TIMEOUT_SEC)
         except TimeoutError:
-            proc.kill()
-            await proc.wait()
             logger.warning("Video download timed out after %ds", _DOWNLOAD_TIMEOUT_SEC)
             return None, f"Timed out after {_DOWNLOAD_TIMEOUT_SEC}s."
 

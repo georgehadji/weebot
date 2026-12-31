@@ -20,7 +20,7 @@ class _Proc:
     def __init__(self, out: bytes = b"# Title\n\nbody", err: bytes = b"", code: int = 0):
         self._out, self._err, self.returncode = out, err, code
 
-    async def communicate(self):
+    async def communicate(self, stdin=None):
         return self._out, self._err
 
     def kill(self) -> None:
