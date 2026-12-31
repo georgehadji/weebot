@@ -31,7 +31,7 @@ from weebot.application.services.verification_evidence import (
 )
 from weebot.application.services.tool_call_repair import repair_json_string
 from weebot.config.constants import TEMPERATURE_BALANCED
-from weebot.core.egress_guard import HostClass, classify_host, is_enforcing
+from weebot.core.egress_guard import HostClass, classify_host, is_enforcing, rememberable
 from weebot.core.background_tasks import get_background_tasks
 from weebot.core.effect_key import effect_key, step_scope
 from weebot.core.log_context import bind_step
@@ -77,7 +77,7 @@ async def _ask_about_egress(session_id: str, name: str, args: dict, decision) ->
         fingerprint=call_fingerprint(name, args),
         guard="egress_guard",
         reason=decision.summary,
-        allow_always=decision.recipient if first_time_only else None,
+        allow_always=rememberable(decision.recipient) if first_time_only else None,
     )
     outcome = await tool_approval.current_approval().resolve(request)
     if outcome is ApprovalOutcome.APPROVED:
@@ -150,7 +150,7 @@ async def _clear_network_use(
         fingerprint=call_fingerprint(name, args),
         guard="sandbox_network",
         reason=f"network access to {host or 'an unknown host'} (the sandbox network is off)",
-        allow_always=None if internal else host,
+        allow_always=None if internal else rememberable(host),
     )
     outcome = await tool_approval.current_approval().resolve(request)
     if outcome is ApprovalOutcome.APPROVED:
