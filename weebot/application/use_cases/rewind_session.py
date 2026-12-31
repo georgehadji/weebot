@@ -17,7 +17,6 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from weebot.domain.models.event import PlanEvent, StepEvent
 from weebot.domain.models.session import Session, SessionStatus
 from weebot.domain.services.session_timeline import cut_at, cut_back
 
@@ -53,13 +52,7 @@ class RewindSession:
         session = await self._load(session_id)
         kept, dropped, boundary = cut_back(session.events, turns)
         files_changed = await self._restore_files(session_id, boundary.event_id, session, files)
-        # The question it waited on may be gone, and a later "yes" must not approve that call.
-        updated = session.replace_events(kept).without_pending_gate()
-        updated.context.extra.pop("_tool_approval_pending", None)
-        if any(isinstance(e, (PlanEvent, StepEvent)) for e in dropped):
-            # The dropped turn was task work, so the next message is a task again, not a chat
-            # turn or an answer. No transition leads here from COMPLETED: it is a new history.
-            updated = updated.model_copy(update={"status": SessionStatus.CANCELLED})
+        updated = session.rewound_to(kept)
         await self.state_repo.save_session(updated)
         await self._journal(
             session_id,
@@ -110,7 +103,7 @@ class RewindSession:
             refs = [
                 r
                 for r in await self.checkpoints.list(session_id, limit=500)
-                if r.created_at >= started.replace(microsecond=0)  # git keeps whole seconds
+                if r.created_at >= started
             ]
             if not refs:
                 return 0

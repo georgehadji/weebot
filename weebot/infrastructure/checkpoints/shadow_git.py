@@ -25,7 +25,7 @@ from pathlib import Path
 from weebot.application.ports.workspace_checkpoint_port import WorkspaceCheckpointPort
 from weebot.config.secret_accessor import SecretAccessor
 from weebot.core.child_env import build_child_env
-from weebot.domain.models.workspace_checkpoint import CheckpointRef, RestoreReport
+from weebot.domain.models.workspace_checkpoint import CheckpointRef, RestoreReport, plan_restore
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +54,22 @@ def _safe(session_id: str) -> str:
     if cleaned == session_id and not cleaned.endswith(".lock"):
         return cleaned
     return f"{cleaned}-{hashlib.sha1(session_id.encode()).hexdigest()[:8]}"
+
+
+def _taken_at(meta: dict, committed: str) -> datetime:
+    """When the checkpoint was taken. Git keeps whole seconds, so the record carries the time;
+    one from before it did counts as the end of its second, so a turn begun in it still finds it.
+    """
+    if at := meta.get("at"):
+        return datetime.fromisoformat(at)
+    return datetime.fromtimestamp(int(committed), UTC) + timedelta(microseconds=999_999)
+
+
+def _undeletable(root: Path, rel: str) -> bool:
+    """A folder (git lists a nested repository as one path), or a path that leaves *root*."""
+    # The link itself, not what it points at.
+    target = (root / rel).parent.resolve() / Path(rel).name
+    return root not in target.parents or (target.is_dir() and not target.is_symlink())
 
 
 class ShadowGitCheckpointAdapter(WorkspaceCheckpointPort):
@@ -166,7 +182,7 @@ class ShadowGitCheckpointAdapter(WorkspaceCheckpointPort):
                     turn_id=meta.get("turn", ""),
                     tree_sha=tree,
                     root=meta.get("root", ""),
-                    created_at=datetime.fromtimestamp(int(ts), UTC),
+                    created_at=_taken_at(meta, ts),
                     file_count=int(meta.get("files", 0)),
                     reason=meta.get("reason", ""),
                     skipped=tuple(meta.get("skipped", ())),
@@ -204,13 +220,15 @@ class ShadowGitCheckpointAdapter(WorkspaceCheckpointPort):
                 if force:
                     return existing[0]
                 # Nothing changed, but this turn starts here too: a rewind looks for the first
-                # checkpoint taken after the turn began, so the newest one gets today's date.
+                # checkpoint taken after the turn began, so the newest one gets the time of now.
                 name = f"refs/weebot/{existing[0].id}"
-                subject = self._run(gd, None, "log", "-1", "--format=%s", name).strip()
+                meta = json.loads(self._run(gd, None, "log", "-1", "--format=%s", name))
+                subject = json.dumps({**meta, "at": datetime.now(UTC).isoformat()})
                 commit = self._run(gd, root, "commit-tree", tree, "-m", subject).strip()
                 self._run(gd, None, "update-ref", name, commit)
                 return None
             meta = {
+                "at": datetime.now(UTC).isoformat(),
                 "reason": reason[:200],
                 "turn": turn_id,
                 "files": count,
@@ -251,7 +269,7 @@ class ShadowGitCheckpointAdapter(WorkspaceCheckpointPort):
         undo = self._snapshot(ref.session_id, turn, root, f"before restore of {ref.id}", force=True)
         with self._lock:
             gd = self._init(root)
-            unknown = {*self._add(gd, root), *ref.skipped}  # no saved copy to go back to
+            unsaved = {*self._add(gd, root), *ref.skipped}  # no saved copy to go back to
             now = self._run(gd, root, "write-tree").strip()
             tail = ["--", *paths] if paths else []
             listing = self._run(
@@ -259,21 +277,26 @@ class ShadowGitCheckpointAdapter(WorkspaceCheckpointPort):
             )
             tokens = listing.split("\0")
             pairs = zip(tokens[0::2], tokens[1::2], strict=False)
-            changes = [(s, p) for s, p in pairs if p not in unknown]
-            added = [p for s, p in changes if s == "A"]
-            back = [p for s, p in changes if s and s != "A"]
-            removed = []
-            for rel in added:
-                # The link itself, not what it points at. A nested git repo is a directory.
-                target = (root / rel).parent.resolve() / Path(rel).name
-                if root in target.parents and (target.is_symlink() or not target.is_dir()):
-                    target.unlink(missing_ok=True)
-                    removed.append(rel)
-            if back:
+            changes = [(s, p) for s, p in pairs if s]
+            plan = plan_restore(
+                changes,
+                unsaved=unsaved,
+                undeletable={p for s, p in changes if s == "A" and _undeletable(root, p)},
+            )
+            for rel in plan.delete:
+                (root / rel).unlink(missing_ok=True)
+            if plan.write:
                 self._run(gd, root, "read-tree", ref.tree_sha)
-                names = "\0".join(back).encode()
+                names = "\0".join(plan.write).encode()
                 self._run(gd, root, "checkout-index", "-f", "-z", "--stdin", stdin=names)
-        return RestoreReport(restored=tuple(back), removed=tuple(removed), undo_ref=undo)
+        # A file git cannot read now shows no change; without a path filter it is named too.
+        untouched = {*plan.untouched, *(() if paths else unsaved)}
+        return RestoreReport(
+            restored=plan.write,
+            removed=plan.delete,
+            untouched=tuple(sorted(untouched)),
+            undo_ref=undo,
+        )
 
     def _delete_refs(self, gd: Path, refs: list[CheckpointRef]) -> int:
         for r in refs:

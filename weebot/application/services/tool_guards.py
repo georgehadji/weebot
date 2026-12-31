@@ -276,7 +276,7 @@ class EgressAdapter:
         decision = self._guard.classify(tool_name, dict(args))
         if not decision.requires_approval:
             return None
-        from weebot.core.egress_guard import EgressReason
+        from weebot.core.egress_guard import EgressReason, rememberable
 
         # "Always allow this host" only for a new host with nothing else wrong.
         # Never for an internal target (loopback, link-local, private): see EgressGuard.
@@ -287,7 +287,7 @@ class EgressAdapter:
             GuardAction.ASK,
             self.name,
             decision.summary,
-            allow_always=decision.recipient if first_time_only else None,
+            allow_always=rememberable(decision.recipient) if first_time_only else None,
         )
 
 

@@ -56,6 +56,8 @@ Consequences (read from source, not run):
 - **Related:** `weebot/core/trust_boundary.py` (`trust_of` `weebot/core/trust_boundary.py:58`, `must_fence` `weebot/core/trust_boundary.py:74`, `must_taint` `weebot/core/trust_boundary.py:79`, `escalate` `weebot/core/trust_boundary.py:104`; the verdict comes from each tool's `OutputTrust`), `application/services/tool_approval.py` (the approval channel), the inbound-mail gate in `ExecutingState`.
 - **Looks like but is not:** `BashGuard` (rates what a command *does locally*); `ExecApprovalPolicy` (asks before destructive commands); this guard concerns data leaving the machine.
 
+One table (`_HOST_VERBS`) says what each option of a network command means for the destination. A target the guard cannot read (a config file, a socket, a shell variable) is named as the recipient, so the call asks, and `rememberable` refuses to store it as "always".
+
 ## If you change this
 **Hits:** every tool call (the check runs before execution); the tools named in the lists above; the sandbox-network clearance (`network_use`); `.env` setting `WEEBOT_EGRESS_ENFORCE`; the allowlist file; tests `tests/unit/test_egress_guard.py`, `tests/unit/test_tool_executor_egress.py`, `tests/unit/test_effect_ledger.py`, `tests/unit/test_session_security_state_durable.py`.
 **Does not hit:** BashGuard; ExecApprovalPolicy; the state repository.
