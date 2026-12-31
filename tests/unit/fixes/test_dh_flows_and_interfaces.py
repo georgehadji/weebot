@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import email as email_pkg
 import json
+import sys
 import time
 import types
 from datetime import UTC, datetime
@@ -158,6 +159,7 @@ async def test_search_one_row_per_session_and_scores(tmp_path):
     assert (len(set(ids)) == 3, bad, bool(punct)) == (True, [], True), (ids, bad, punct)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the native Windows sandbox")
 @pytest.mark.asyncio
 async def test_shell_timeout_with_grandchild():
     from weebot.infrastructure.sandbox.native_windows import NativeWindowsSandbox
@@ -416,18 +418,10 @@ async def test_rewind_clears_gate():
 @pytest.mark.parametrize(
     "cmd", ["cd app && pytest -q 2>&1 | tail -20", "pytest || true", "pytest; echo done"]
 )
-@pytest.mark.asyncio
-async def test_masked_exit_is_not_evidence(cmd):
-    """What the executor would record for a failing suite whose exit code is hidden."""
-    import subprocess
+def test_masked_exit_is_not_evidence(cmd):
+    """The shell returns 0 for these even when the suite fails."""
     from weebot.application.services import verification_evidence as ve
 
-    bash = r"C:\Program Files\Git\bin\bash.exe"
-    fake = (
-        cmd.replace("pytest -q", "(exit 1)").replace("pytest", "(exit 1)").replace("cd app", "true")
-    )
-    ok = subprocess.run([bash, "-c", fake], capture_output=True).returncode == 0
-    assert ok  # the shell hides the failure
     assert ve.hides_exit_code(cmd), "recorded as a passed check"
 
 
