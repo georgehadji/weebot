@@ -82,7 +82,7 @@ async def test_email_backs_off_on_a_failing_mailbox(monkeypatch):
 @pytest.fixture
 async def manager(tmp_path):
     mgr = SchedulingManager(db_path=tmp_path / "jobs.db")
-    await mgr.create_job("j", "J", "interval", {"seconds": 3600}, command="echo hi")
+    await mgr.create_job("j", "J", "interval", {"seconds": 3600}, callable_name="cb")
     return mgr
 
 

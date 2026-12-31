@@ -12,10 +12,8 @@ Usage:
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import uuid
-from datetime import datetime, UTC
 from pathlib import Path
 
 import click
@@ -24,33 +22,34 @@ from rich.table import Table
 from rich.panel import Panel
 
 from weebot.domain.models.cron_job import CronJobRecord, DeliveryTarget, DeliveryTargetType
+from weebot.scheduling import cron_agent_store
 
 console = Console()
 logger = logging.getLogger(__name__)
 
-# File-based persistence for cron jobs (simple JSON store)
-CRON_JOBS_PATH = Path.home() / ".weebot" / "cron_jobs.json"
+
+def _report_damaged(backup: Path) -> None:
+    console.print(f"[yellow]Jobs file was unreadable; kept as {backup}[/yellow]")
 
 
 def _load_jobs() -> dict[str, dict]:
-    if CRON_JOBS_PATH.exists():
-        try:
-            return json.loads(CRON_JOBS_PATH.read_text(encoding="utf-8"))
-        except Exception as exc:
-            # Set it aside: the next save would otherwise overwrite every job (F77).
-            import time
-
-            backup = CRON_JOBS_PATH.with_name(f"{CRON_JOBS_PATH.name}.corrupt-{int(time.time())}")
-            CRON_JOBS_PATH.replace(backup)
-            logger.warning("Unreadable %s (%s); moved to %s", CRON_JOBS_PATH, exc, backup)
-            console.print(f"[yellow]Jobs file was unreadable; kept as {backup}[/yellow]")
-            return {}
-    return {}
+    return cron_agent_store.load_jobs(on_damaged=_report_damaged)
 
 
-def _save_jobs(jobs: dict[str, dict]) -> None:
-    CRON_JOBS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    CRON_JOBS_PATH.write_text(json.dumps(jobs, indent=2, default=str), encoding="utf-8")
+def add_and_report(job: CronJobRecord) -> None:
+    """Store *job* and say so. Raises ValueError for a schedule that cannot run."""
+    cron_agent_store.add_job(job, on_damaged=_report_damaged)
+    prompt, delivery = job.prompt, job.deliver_to
+    console.print(f"[green]Created cron job: {job.id}[/green]")
+    console.print(f"  Name:     {job.name}")
+    console.print(f"  Schedule: {job.schedule}")
+    console.print(f"  Prompt:   {prompt[:80]}{'...' if len(prompt) > 80 else ''}")
+    if job.attached_skills:
+        console.print(f"  Skills:   {', '.join(job.attached_skills)}")
+    console.print(
+        f"  Delivery: {delivery.type.value}"
+        + (f" → {delivery.destination}" if delivery.destination else "")
+    )
 
 
 @click.group("cron-agent")
@@ -109,18 +108,6 @@ def cron_create(
             )
             return
 
-    # The scheduler loads the job with this parser; refuse here what it would refuse there.
-    from apscheduler.triggers.cron import CronTrigger
-
-    from weebot.scheduling.scheduler import _parse_cron_expression
-
-    try:
-        CronTrigger(**_parse_cron_expression(schedule))
-    except ValueError as exc:
-        logger.warning("Rejected cron schedule %r: %s", schedule, exc)
-        console.print(f"[red]Invalid schedule {schedule!r}: {exc}[/red]")
-        return
-
     # Parse skills and toolsets
     skill_list = [s.strip() for s in skills.split(",")] if skills else []
     toolset_list = [t.strip() for t in toolsets.split(",")] if toolsets else ["automation"]
@@ -142,21 +129,11 @@ def cron_create(
         console.print(f"[red]Invalid job configuration: {exc}[/red]")
         return
 
-    # Persist
-    jobs = _load_jobs()
-    jobs[job_id] = job.model_dump(mode="json")
-    _save_jobs(jobs)
-
-    console.print(f"[green]Created cron job: {job_id}[/green]")
-    console.print(f"  Name:     {job_name}")
-    console.print(f"  Schedule: {schedule}")
-    console.print(f"  Prompt:   {prompt[:80]}{'...' if len(prompt) > 80 else ''}")
-    if skill_list:
-        console.print(f"  Skills:   {', '.join(skill_list)}")
-    console.print(
-        f"  Delivery: {delivery.type.value}"
-        + (f" → {delivery.destination}" if delivery.destination else "")
-    )
+    try:
+        add_and_report(job)
+    except ValueError as exc:
+        logger.warning("Rejected cron schedule %r: %s", schedule, exc)
+        console.print(f"[red]Invalid schedule {schedule!r}: {exc}[/red]")
 
 
 @cron_agent.command("list")
@@ -209,7 +186,7 @@ def cron_enable(job_id: str) -> None:
             return
 
     jobs[job_id]["enabled"] = True
-    _save_jobs(jobs)
+    cron_agent_store.save_jobs(jobs)
     console.print(f"[green]Enabled cron job: {job_id}[/green]")
 
 
@@ -227,7 +204,7 @@ def cron_disable(job_id: str) -> None:
             return
 
     jobs[job_id]["enabled"] = False
-    _save_jobs(jobs)
+    cron_agent_store.save_jobs(jobs)
     console.print(f"[yellow]Disabled cron job: {job_id}[/yellow]")
 
 
@@ -246,7 +223,7 @@ def cron_delete(job_id: str) -> None:
             return
 
     del jobs[job_id]
-    _save_jobs(jobs)
+    cron_agent_store.save_jobs(jobs)
     console.print(f"[red]Deleted cron job: {job_id}[/red]")
 
 
@@ -292,11 +269,7 @@ def cron_run(job_id: str) -> None:
 
     console.print(Panel(result, title=f"Job Result: {job.name}", style="green"))
 
-    # Update job record
-    jobs[job_id]["last_run_at"] = datetime.now(UTC).isoformat()
-    jobs[job_id]["last_result"] = result[:500]
-    jobs[job_id]["run_count"] = data.get("run_count", 0) + 1
-    _save_jobs(jobs)
+    cron_agent_store.record_run(job_id, result)
 
 
 if __name__ == "__main__":
