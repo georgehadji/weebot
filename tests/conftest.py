@@ -14,7 +14,9 @@ os.environ.setdefault("ANONYMIZED_TELEMETRY", "false")
 # there (`Path.home() / ".weebot"`), some fixed at import. Without this a test run added a
 # "Test Job" to the real jobs.db every time. Set before any weebot module is imported.
 import tempfile
+from pathlib import Path
 
+_REAL_WEEBOT = Path.home() / ".weebot"
 _TEST_HOME = tempfile.mkdtemp(prefix="weebot-test-home-")
 os.environ["HOME"] = os.environ["USERPROFILE"] = _TEST_HOME
 
@@ -36,11 +38,56 @@ _dotenv.load_dotenv = _no_dotenv
 _dotenv_main.load_dotenv = _no_dotenv
 
 import logging
-from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+
+
+def _listing(folder: Path) -> dict[str, tuple[int, int]]:
+    """Each file below *folder* with its time and size; empty when there is no such folder."""
+    found: dict[str, tuple[int, int]] = {}
+    for root, _dirs, names in os.walk(folder):
+        for name in names:
+            path = os.path.join(root, name)
+            try:
+                stat = os.stat(path)
+            except OSError:  # gone since the walk: a running Weebot removes its own files
+                continue
+            found[os.path.relpath(path, folder)] = (stat.st_mtime_ns, stat.st_size)
+    return found
+
+
+_real_weebot_before: dict[str, tuple[int, int]] = {}
+
+
+def pytest_sessionstart(session):
+    # An xdist worker inherits the temporary home from the controller, which does this check.
+    if not hasattr(session.config, "workerinput"):
+        _real_weebot_before.update(_listing(_REAL_WEEBOT))
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Fail the run when it changed the developer's real ~/.weebot (D42)."""
+    if hasattr(session.config, "workerinput"):
+        return
+    after = _listing(_REAL_WEEBOT)
+    changed = sorted(
+        name
+        for name in _real_weebot_before.keys() | after.keys()
+        if _real_weebot_before.get(name) != after.get(name)
+    )
+    if not changed:
+        return
+    session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if reporter is not None:
+        reporter.write_line(
+            f"\n{len(changed)} file(s) in {_REAL_WEEBOT} changed during this run, for example "
+            f"{', '.join(changed[:5])}. A test must use its own folder. If Weebot itself was "
+            "running, stop it and run the tests again.",
+            red=True,
+        )
 
 
 @pytest.fixture(autouse=True)

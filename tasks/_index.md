@@ -6,7 +6,7 @@ by hand (`make check` fails on drift). Benchmark tasks are in `evals/` (see
 
 Format: date — record — note
 
-## open (23)
+## open (22)
 
 - 2026-10-25 — [Defect Hunt V7.1 — Final Summary Report](audits/defect_hunt_v71_final_summary.md)
 - 2026-10-25 — [Wave 1 — Security and Trust Boundary](audits/defect_hunt_v71_w1_security.md)
@@ -16,7 +16,6 @@ Format: date — record — note
 - 2026-10-23 — [Plan: fix the findings recorded in the map cards](icm_fix_plan.md) — F20, F22-F28, F32-F35 ordering moved to remaining_fix_plan.md; see its open list
 - 2026-10-22 — [Plan: make Weebot an ICM workspace](icm_plan.md) — slice 7 rest: docs/*PLAN*, *SUMMARY*, PROJECT_COMPLETE.md not yet in docs/archive/ (needs referrer check and approval)
 - 2026-10-31 — [Repo audit of 2026-10-31: plan to fix the 29 findings](plans/audit_2026_10_31_fix_plan.md)
-- 2026-12-31 — [Defect hunt of 2026-12-31: plan to implement the fixes](plans/defect_hunt_2026_12_31_fix_plan.md)
 - 2026-10-29 — [Plan: everything still open after the 2026-10-29 audit](plans/remaining_work_plan_2026_10_29.md) — everything still open after the 2026-10-29 audit, checked against the code on fix/audit-2026-10-29 (89b8121e); eight waves, security and data loss first, decision-gated work after the owner decides, map and docs last; supersedes the open lists in master_plan_2026_10_27.md sections 3-4 and audit_2026_10_29_fix_plan.md section 7
 - 2026-10-23 — [Plan: fix everything still open](remaining_fix_plan.md) — F28 type-safe mediator dispatch; container_construction ceiling still 8
 - 2026-07-21 — [Plan: Greek Scientific Book Generation via LaTeX](scientific-book-latex-plan.md) — LLM drafting, TeX Live image, CLI/Web wiring missing
@@ -44,13 +43,14 @@ Format: date — record — note
 - 2026-08-10 — [LongHorizon-Harness → weebot: analysis and enhancement plan](specs/longhorizon_harness_weebot_analysis.md) — superseded by [LongHorizon-Harness → weebot: implementation plan](specs/longhorizon_harness_implementation_plan.md)
 - 2026-06-30 — [Plan: Single-Source-of-Truth Remediation for Constants, Models & Magic Numbers](specs/ssot_constants_remediation_plan.md) — superseded by [Architecture Remediation — Path to 9+](specs/arch_audit_2026_09_remediation_plan.md) — folded into phase 3.2 of its successor
 
-## done (44)
+## done (45)
 
 - 2026-10-25 — [Wave 0 — Instruments, Baseline, and Census (COMPLETE)](audits/defect_hunt_v71_w0_complete.md)
 - 2026-07-21 — [CI Stabilization & Architecture-Debt Remediation Plan](ci-stabilization-plan.md)
 - 2026-10-22 — [Entry-file diff: AGENTS.md / GEMINI.md / QWEN.md vs CLAUDE.md](icm_entry_diff.md)
 - 2026-10-29 — [Plan: fix the findings of the 2026-10-29 whole-repo audit](plans/audit_2026_10_29_fix_plan.md) — plan for the 24 findings of the 2026-10-29 whole-repo audit (R01-R20 numbered in the report, R21-R24 the four smaller ones it named); five waves, injection boundary first; owner decided 2026-10-29: D-R1 and D-R3 as recommended, D-R2 option A (planner uses its configured models); wave 1 started on fix/audit-2026-10-29; 2026-10-30: done; R01-R24 landed in PRs 105 and 106, and section 7's open items moved to remaining_work_plan_2026_10_29.md
 - 2026-06-28 — [Bug Fix Plan — B4 & B5](plans/bug_fix_b4_b5_plan.md)
+- 2026-12-31 — [Defect hunt of 2026-12-31: plan to implement the fixes](plans/defect_hunt_2026_12_31_fix_plan.md)
 - 2026-06-28 — [Fix Plan — Docker & CI Gaps (Audit Findings)](plans/docker_fixes_plan.md)
 - 2026-10-31 — [Lightpanda CDP browser: fixes for the 7 review findings on PR 126](plans/lightpanda_cdp_review_fix_plan.md)
 - 2026-06-28 — [Weebot Enhancement Roadmap — Based on "Fundamentals of Building Autonomous LLM Agents"](plans/paper_enhancement_roadmap.md)
@@ -91,7 +91,7 @@ Format: date — record — note
 - 2026-10-24 — [UI/UX Remediation — weebot-ui](specs/ui_ux_remediation_plan.md) — from the 2026-10-24 UX/UI audit of weebot-ui; implemented the same day (Appendix C lists what landed and where it deviated); decisions D1-D6 were applied as recommended
 - 2026-06-30 — [Verbalized Sampling — Implementation Plan](specs/verbalized_sampling_implementation_plan.md) — VerbalizedSampler shipped but has no caller; phases 1-7 not wired
 
-## reference (89)
+## reference (90)
 
 - 2026-06-30 — [Implementation Audit Report — Cross-Phase (0–5)](audits/cross_phase_implementation_audit.md)
 - 2026-10-23 — [Decision models instead of chat LLMs — where they fit (2026-10-23)](audits/decision_models_2026_10_23.md)
@@ -144,6 +144,7 @@ Format: date — record — note
 - 2026-10-22 — [ICM slice 0: inventory (read-only, nothing moved)](icm_slice0_inventory.md)
 - 2026-10-22 — [ICM slice 1: reference integrity (read-only, nothing moved)](icm_slice1_references.md)
 - 2026-10-22 — [Integration research: agentic-inbox, Arroxy, Postiz](integrations_research.md)
+- 2027-01-01 — [Lessons](lessons.md)
 - 2026-06-28 — [Self-Evaluation — Architecture Elevation Plan V2](plans/architecture_elevation_v2_evaluation.md)
 - 2026-10-29 — [D4 research: what it takes to wire up all of G8 and G9](plans/d4_wiring_research_2026_10_29.md) — what wiring every G8 and G9 module would take, re-checked at dc16cf13 after the learning loops landed; three read-only agents, five claims spot-checked
 - 2026-06-28 — [Dead-Code Audit — `application/services/` — 26 Files with 0 Production Callers](plans/dead_services_report.md)
