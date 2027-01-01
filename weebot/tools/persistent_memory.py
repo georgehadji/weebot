@@ -137,17 +137,20 @@ class PersistentMemoryTool(BaseTool):
         if action == "add":
             if not entry:
                 return ToolResult.error_result("'entry' is required for action='add'")
-            return await self._add(file, entry)
+            async with self._memory.write_lock:
+                return await self._add(file, entry)
         if action == "replace":
             if not entry or not match:
                 return ToolResult.error_result(
                     "'entry' and 'match' are required for action='replace'"
                 )
-            return await self._replace(file, match, entry)
+            async with self._memory.write_lock:
+                return await self._replace(file, match, entry)
         if action == "remove":
             if not match:
                 return ToolResult.error_result("'match' is required for action='remove'")
-            return await self._remove(file, match)
+            async with self._memory.write_lock:
+                return await self._remove(file, match)
         return ToolResult.error_result(f"Unknown action: {action!r}")
 
     # ── actions ───────────────────────────────────────────────────────────

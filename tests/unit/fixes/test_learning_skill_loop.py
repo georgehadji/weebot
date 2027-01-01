@@ -372,7 +372,7 @@ async def _curate(tmp_path, monkeypatch, recommendation, under_learned=True):
     (skill_dir / "SKILL.md").write_text("---\nname: old-skill\n---\nbody", encoding="utf-8")
     skill = Skill(
         name="old-skill", description="d", content="body", source_path=str(skill_dir / "SKILL.md")
-    )
+    ).with_trust("candidate")
     llm = MagicMock()
     llm.chat = AsyncMock(return_value=SimpleNamespace(content=f"{recommendation}\nreason"))
     curator = sc.SkillCurator(registry=MagicMock(), llm=llm, cheap_model="m")

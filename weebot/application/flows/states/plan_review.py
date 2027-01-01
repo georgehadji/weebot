@@ -73,11 +73,14 @@ class PlanReviewState(FlowState):
         plan = context._plan
 
         # AUTO execution mode promises no human pauses: present no gate, execute now.
+        # Nobody can approve a cron job's plan either: it would wait forever.
         from weebot.application.flows.states._execution_gates import _is_auto_mode
+        from weebot.core.cron_context import in_cron_job
 
-        if _is_auto_mode(context) or not getattr(context, "_plan_review", True):
+        unattended = not getattr(context, "_plan_review", True) or in_cron_job()
+        if _is_auto_mode(context) or unattended:
             _log.info(
-                "Plan review skipped (AUTO mode or sub-agent) for %d-step plan '%s'",
+                "Plan review skipped (AUTO mode, sub-agent or cron job) for %d-step plan '%s'",
                 len(plan.steps),
                 plan.title,
             )

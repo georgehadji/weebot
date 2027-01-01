@@ -188,6 +188,8 @@ class SkillCurator:
         """
         if not CURATION_ACTIONS_ENABLED or not skill.source_path:
             return False
+        if skill.metadata.trust == "trusted":
+            return False  # its uses are not recorded, so its age says nothing about use
         learned = (Path.cwd() / ".weebot" / "skills").resolve()
         skill_dir = Path(skill.source_path).resolve().parent
         if skill_dir.parent != learned:

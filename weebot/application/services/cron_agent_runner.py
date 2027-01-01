@@ -103,6 +103,7 @@ class CronAgentRunner:
             session=session,
             llm=self._llm,
             tools=tools,
+            model=job.model,
             state_repo=self._state_repo,
             profile_name=None,
         )
@@ -143,6 +144,13 @@ class CronAgentRunner:
         except Exception as exc:
             response = f"⚠️ Cron job failed: {exc}"
             logger.error("Cron job %s failed: %s", job.id, exc)
+        finally:
+            # Built for this run alone: an open browser would outlive it in the server.
+            if tools is not None:
+                try:
+                    await tools.teardown()
+                except Exception as exc:
+                    logger.warning("Tool teardown failed for cron job %s: %s", job.id, exc)
 
         # A flow reports some failures as events only; a run that answered nothing failed.
         if not response and error:
