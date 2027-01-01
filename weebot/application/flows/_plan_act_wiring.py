@@ -78,6 +78,7 @@ LEGACY_KWARG_NAMES: tuple[str, ...] = (
     "persistence_adapter",
     "cost_meter",
     "execution_mode",
+    "plan_review",
     "misalignment_journal",
     "skill_distiller",
     "skill_review_gate",
@@ -181,6 +182,7 @@ def wire_ports(flow: Any, cfg: PlanActFlowConfig) -> None:
     flow._execution_mode = ExecutionMode.from_flag(
         str(cfg.execution_mode) if cfg.execution_mode is not None else None
     )
+    flow._plan_review = cfg.plan_review
     flow._auto_terminate_on_plan_complete = cfg.auto_terminate_on_plan_complete
     flow._context_aware_model_selection = cfg.context_aware_model_selection
     flow._max_iterations = cfg.max_iterations

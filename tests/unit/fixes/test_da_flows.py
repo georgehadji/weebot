@@ -72,6 +72,19 @@ def test_dispatched_sub_agent_has_a_mediator(tmp_path, monkeypatch):
     flow = factories._get_flow_factory(MagicMock(spec=LLMPort))(_session("child"))
 
     assert flow._mediator is mediator
+    assert flow._plan_review is False
+
+
+async def test_a_sub_agent_does_not_stop_for_plan_review():
+    flow, plan = _flow_with_new_plan(PlanStatus.CREATED)
+    flow._plan_review = False
+    flow._plan = plan
+    flow.set_state = MagicMock()
+
+    events = [e async for e in new_state(StateId.PLAN_REVIEW).execute(flow, "")]
+
+    assert events == []
+    assert flow.set_state.call_args.args[0].status == new_state(StateId.EXECUTING).status
 
 
 async def test_planning_saves_a_new_session_before_the_plan_command(tmp_path):
