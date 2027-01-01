@@ -218,14 +218,15 @@ async def test_the_final_summary_sees_the_conversation():
 
 
 def test_anthropic_tool_turns():
-    from weebot.infrastructure.adapters.llm.anthropic_adapter import _convert_tool_turns
+    from weebot.infrastructure.adapters.llm._multimodal import convert_messages
 
     call = {"id": "t1", "type": "function", "function": {"name": "bash", "arguments": "{broken"}}
-    out = _convert_tool_turns(
+    out = convert_messages(
         [
             {"role": "assistant", "content": "I look", "tool_calls": [call]},
             {"role": "tool", "tool_call_id": "t1", "name": "bash", "content": "x"},
-        ]
+        ],
+        "anthropic",
     )
     assert out[0]["content"] == [
         {"type": "text", "text": "I look"},

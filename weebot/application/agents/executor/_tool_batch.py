@@ -279,9 +279,10 @@ class ToolBatchRunner:
             self.tool_calls_attempted, result.output or ""
         )
         tool_content = stub or await executor._present_tool_output(tool_name, result)
-        executor._conversation_buffer.append(
-            {"role": "tool", "content": tool_content, "tool_call_id": tool_call["id"]}
-        )
+        message = {"role": "tool", "content": tool_content, "tool_call_id": tool_call["id"]}
+        if result.is_error:
+            message["is_error"] = True
+        executor._conversation_buffer.append(message)
 
         await feed_vision(executor, tool_name, result, step.description)
 
