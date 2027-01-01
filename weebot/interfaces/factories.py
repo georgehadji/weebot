@@ -318,6 +318,7 @@ def _get_flow_factory(llm_port: LLMPort | None) -> Any | None:
                 # Resolved per flow: the Mediator's own factory builds tools.
                 mediator=_cached(Mediator),
                 persistence_adapter=_cached("session_persistence"),
+                plan_review=False,
             )
             return PlanActFlow(config=config)
 
