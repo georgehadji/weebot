@@ -19,7 +19,8 @@ import asyncio
 import logging
 import random
 import time
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -117,11 +118,11 @@ class BreakerResult:
 class _BreakerEntry:
     """Per-entity circuit breaker state."""
 
+    last_state_change: float  # on the breaker's clock
     state: BreakerState = BreakerState.CLOSED
     failure_count: int = 0
     success_count: int = 0
     last_failure_time: float = 0.0
-    last_state_change: float = field(default_factory=time.monotonic)
     probe_started: float = 0.0  # monotonic start of the HALF_OPEN probe in flight; 0 = none
 
 
@@ -145,6 +146,7 @@ class CircuitBreaker:
         event_broker: Optional :class:`EventBroker` for state-change events.
         jitter_percent: Random variation in cooldown (0-1, default 0.2 = 20%).
         enable_stagger: Add random delay before HALF_OPEN probe.
+        clock: Seconds on a clock that never runs backwards; a test passes its own.
     """
 
     def __init__(
@@ -155,6 +157,7 @@ class CircuitBreaker:
         event_broker: Any | None = None,
         jitter_percent: float = 0.2,
         enable_stagger: bool = True,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if failure_threshold < 1:
             raise ValueError("failure_threshold must be >= 1")
@@ -169,6 +172,7 @@ class CircuitBreaker:
         self._event_broker = event_broker
         self._jitter_percent = jitter_percent
         self._enable_stagger = enable_stagger
+        self._clock = clock
 
         self._breakers: dict[str, _BreakerEntry] = {}
         self._lock = asyncio.Lock()
@@ -184,7 +188,7 @@ class CircuitBreaker:
 
     def _get_or_create(self, entity_id: str) -> _BreakerEntry:
         if entity_id not in self._breakers:
-            self._breakers[entity_id] = _BreakerEntry()
+            self._breakers[entity_id] = _BreakerEntry(last_state_change=self._clock())
         return self._breakers[entity_id]
 
     async def _publish_state_change(
@@ -245,14 +249,14 @@ class CircuitBreaker:
         if (
             entry_snapshot is not None
             and entry_snapshot.state == BreakerState.OPEN
-            and (time.monotonic() - entry_snapshot.last_state_change >= jittered_cooldown)
+            and (self._clock() - entry_snapshot.last_state_change >= jittered_cooldown)
         ):
             await self._maybe_stagger_probe()
 
         # Phase 2: authoritative check and state mutation under lock.
         async with self._lock:
             entry = self._get_or_create(entity_id)
-            now = time.monotonic()
+            now = self._clock()
 
             if entry.state == BreakerState.CLOSED:
                 return BreakerResult(
@@ -270,7 +274,7 @@ class CircuitBreaker:
                     old = entry.state
                     entry.state = BreakerState.HALF_OPEN
                     entry.success_count = 0
-                    entry.last_state_change = time.monotonic()
+                    entry.last_state_change = self._clock()
                     entry.probe_started = entry.last_state_change
                     self._state_changes += 1
                     self._recovery_attempts += 1
@@ -326,7 +330,7 @@ class CircuitBreaker:
                     entry.state = BreakerState.CLOSED
                     entry.failure_count = 0
                     entry.success_count = 0
-                    entry.last_state_change = time.monotonic()
+                    entry.last_state_change = self._clock()
                     self._state_changes += 1
                     self._successful_recoveries += 1  # HARDEN: Track recovery
                     await self._publish_state_change(entity_id, old, BreakerState.CLOSED)
@@ -338,7 +342,7 @@ class CircuitBreaker:
         """Record a failed request for *entity_id*."""
         async with self._lock:
             entry = self._get_or_create(entity_id)
-            now = time.monotonic()
+            now = self._clock()
             entry.failure_count += 1
             entry.last_failure_time = now
 
@@ -385,7 +389,7 @@ class CircuitBreaker:
         async with self._lock:
             if entity_id in self._breakers:
                 old = self._breakers[entity_id].state
-                self._breakers[entity_id] = _BreakerEntry()
+                self._breakers[entity_id] = _BreakerEntry(last_state_change=self._clock())
                 if old != BreakerState.CLOSED:
                     await self._publish_state_change(entity_id, old, BreakerState.CLOSED)
 
@@ -434,7 +438,7 @@ class CircuitBreaker:
         `last_state_change` is converted from monotonic time to
         wall-clock offset so it survives restarts.
         """
-        now = time.monotonic()
+        now = self._clock()
         states: list[dict[str, Any]] = []
         for entity_id, entry in self._breakers.items():
             states.append(
@@ -458,7 +462,7 @@ class CircuitBreaker:
         Args:
             states: List of state dicts as returned by ``to_persistable()``.
         """
-        now = time.monotonic()
+        now = self._clock()
         for s in states:
             lft_offset = s.get("last_failure_time_offset")
             # Backward-compat: old files used raw "last_failure_time" key — treat as 0.

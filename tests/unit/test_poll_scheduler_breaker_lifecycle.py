@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
@@ -119,16 +118,30 @@ def test_the_schedule_tool_and_the_app_share_one_scheduler():
 # --- circuit breaker ---------------------------------------------------------------------
 
 
-def _open_breaker() -> CircuitBreaker:
+class _Clock:
+    """A clock that moves only when the test says so; real pauses made these tests flaky."""
+
+    now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _open_breaker(clock: _Clock) -> CircuitBreaker:
     return CircuitBreaker(
-        failure_threshold=1, cooldown_seconds=0.05, jitter_percent=0, enable_stagger=False
+        failure_threshold=1,
+        cooldown_seconds=5,
+        jitter_percent=0,
+        enable_stagger=False,
+        clock=clock,
     )
 
 
 async def test_half_open_lets_one_probe_through():
-    breaker = _open_breaker()
+    clock = _Clock()
+    breaker = _open_breaker(clock)
     await breaker.record_failure("m")
-    time.sleep(0.06)
+    clock.now += 6
     first, second = await breaker.evaluate("m"), await breaker.evaluate("m")
     assert first.allowed and first.state == BreakerState.HALF_OPEN
     assert not second.allowed and second.reason == "Probe in flight"
@@ -137,11 +150,12 @@ async def test_half_open_lets_one_probe_through():
 
 
 async def test_a_probe_that_never_reports_does_not_wedge_the_breaker():
-    breaker = _open_breaker()
+    clock = _Clock()
+    breaker = _open_breaker(clock)
     await breaker.record_failure("m")
-    time.sleep(0.06)
+    clock.now += 6
     assert (await breaker.evaluate("m")).allowed  # the probe, which never reports back
-    time.sleep(0.06)
+    clock.now += 6
     assert (await breaker.evaluate("m")).allowed
 
 

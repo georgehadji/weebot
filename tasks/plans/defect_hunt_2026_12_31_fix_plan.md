@@ -5,7 +5,7 @@ date: 2026-12-31
 
 # Defect hunt of 2026-12-31: plan to implement the fixes
 
-Progress: wave 0 (PR 211), wave 1 (PRs 212, 213, 214) and the fixes of the later whole-project audit (PR 216) are merged. Wave 2 (PRs 217, 218) is merged. Wave 3 is merged: PRs 219 (G), 220 (I), 221 (J) and 222 (H). Wave 4 is open. The PostgreSQL contract tests of section H (D25, D39) still need a run against a real server.
+Progress: wave 0 (PR 211), wave 1 (PRs 212, 213, 214) and the fixes of the later whole-project audit (PR 216) are merged. Wave 2 (PRs 217, 218) is merged. Wave 3 is merged: PRs 219 (G), 220 (I), 221 (J) and 222 (H). Wave 4 is in review, one pull request each for B, K, L and M. The PostgreSQL contract tests of section H (D25, D39) still need a run against a real server.
 
 ## Context
 

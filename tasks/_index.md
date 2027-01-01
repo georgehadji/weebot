@@ -91,7 +91,7 @@ Format: date — record — note
 - 2026-10-24 — [UI/UX Remediation — weebot-ui](specs/ui_ux_remediation_plan.md) — from the 2026-10-24 UX/UI audit of weebot-ui; implemented the same day (Appendix C lists what landed and where it deviated); decisions D1-D6 were applied as recommended
 - 2026-06-30 — [Verbalized Sampling — Implementation Plan](specs/verbalized_sampling_implementation_plan.md) — VerbalizedSampler shipped but has no caller; phases 1-7 not wired
 
-## reference (89)
+## reference (90)
 
 - 2026-06-30 — [Implementation Audit Report — Cross-Phase (0–5)](audits/cross_phase_implementation_audit.md)
 - 2026-10-23 — [Decision models instead of chat LLMs — where they fit (2026-10-23)](audits/decision_models_2026_10_23.md)
@@ -144,6 +144,7 @@ Format: date — record — note
 - 2026-10-22 — [ICM slice 0: inventory (read-only, nothing moved)](icm_slice0_inventory.md)
 - 2026-10-22 — [ICM slice 1: reference integrity (read-only, nothing moved)](icm_slice1_references.md)
 - 2026-10-22 — [Integration research: agentic-inbox, Arroxy, Postiz](integrations_research.md)
+- 2027-01-01 — [Lessons](lessons.md)
 - 2026-06-28 — [Self-Evaluation — Architecture Elevation Plan V2](plans/architecture_elevation_v2_evaluation.md)
 - 2026-10-29 — [D4 research: what it takes to wire up all of G8 and G9](plans/d4_wiring_research_2026_10_29.md) — what wiring every G8 and G9 module would take, re-checked at dc16cf13 after the learning loops landed; three read-only agents, five claims spot-checked
 - 2026-06-28 — [Dead-Code Audit — `application/services/` — 26 Files with 0 Production Callers](plans/dead_services_report.md)
