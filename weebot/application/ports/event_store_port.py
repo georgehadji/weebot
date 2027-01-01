@@ -63,7 +63,8 @@ class EventStorePort(ABC):
         """Sum the ``llm_call_completed`` events of the last *window_hours*.
 
         Returns ``{"total_cost", "total_tokens", "calls", "by_model": {model:
-        {"cost", "tokens", "calls"}}}``. The one cost query (W4.2, F23).
+        {"cost", "tokens", "calls"}}, "by_day": {"YYYY-MM-DD": ...same...}}``, with UTC
+        days in order and no entry for a day without calls. The one cost query (W4.2, F23).
         """
         ...
 
