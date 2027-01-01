@@ -93,3 +93,8 @@ async def test_the_result_that_aborts_the_step_is_still_shown():
     abort = next(i for i, e in enumerate(events) if isinstance(e, ErrorEvent))
     last = events[abort - 1]
     assert isinstance(last, ToolEvent) and last.status == ToolStatus.CALLED
+
+
+async def test_only_a_failed_result_is_marked_as_an_error():
+    executor, _ = await _run([("bash", "not found"), ("python_execute", None)])
+    assert [m.get("is_error") for m in executor._conversation_buffer] == [True, None]

@@ -166,7 +166,7 @@ export function CostChart({
       <Card>
         <CardHeader>
           <CardTitle render={h3}>
-            Daily Cost ({plural(days, ctx, { one: "Latest Day", other: "Last {n} Days" })})
+            Daily Cost (Last 7 Days)
           </CardTitle>
         </CardHeader>
         <CardContent>

@@ -39,8 +39,6 @@ interface OpsMetrics {
   cpu_usage: number;
   memory_usage: number;
   db_size: string;
-  requests_per_minute: number;
-  avg_response_time: number;
 }
 
 interface LogEntry {
@@ -215,11 +213,9 @@ function OpsConsole() {
                   metrics={{
                     activeSessions: m.active_sessions,
                     totalSessions: m.total_sessions,
-                    avgResponseTime: m.avg_response_time,
                     cpuUsage: m.cpu_usage,
                     memoryUsage: m.memory_usage,
                     dbSize: m.db_size,
-                    requestsPerMinute: m.requests_per_minute,
                   }}
                 />
               )}
