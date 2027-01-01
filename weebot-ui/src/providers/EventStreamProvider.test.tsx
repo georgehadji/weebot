@@ -455,3 +455,109 @@ describe("EventStreamProvider — session reconnect notification (X6)", () => {
     expect(leaves).not.toHaveBeenCalled();
   });
 });
+
+describe("EventStreamProvider — the session socket is retried after SSE ends (D34)", () => {
+  let sockets: FakeWebSocketControl;
+  let sse: ReturnType<typeof installFakeSse>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    sockets = installFakeWebSocket();
+    sse = installFakeSse();
+  });
+
+  afterEach(() => {
+    sse.restore();
+    sockets.restore();
+    vi.useRealTimers();
+  });
+
+  async function endSse() {
+    await act(async () => {
+      sse.last.end();
+      await flushStream();
+    });
+  }
+
+  async function advance(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+      await flushStream();
+    });
+  }
+
+  function subscribe(onReconnect?: () => void) {
+    const events: AgentEvent[] = [];
+    const hook = renderHook(
+      () => {
+        useSessionEvents(SESSION, (event) => events.push(event), onReconnect);
+        return useEventStreamContext();
+      },
+      { wrapper }
+    );
+    return { events, ...hook };
+  }
+
+  it("opens a new socket after the capped delay and delivers each event once", async () => {
+    const onReconnect = vi.fn();
+    const { events, result } = subscribe(onReconnect);
+    await forceSseFallback(sockets);
+    const before = sockets.sockets.length;
+
+    await endSse();
+    expect(result.current.getSessionMode(SESSION)).toBe("connecting");
+    await advance(15_999);
+    expect(sockets.sockets).toHaveLength(before); // no tight loop
+    await advance(1);
+    expect(sockets.sockets).toHaveLength(before + 1);
+
+    onReconnect.mockClear();
+    await act(async () => {
+      sockets.last.accept();
+      sockets.last.emit({ id: "after", type: "message", session_id: SESSION });
+    });
+    expect(result.current.getSessionMode(SESSION)).toBe("websocket");
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    expect(events.map((e) => e.id)).toEqual(["after"]);
+    expect(sse.streams).toHaveLength(1); // no second transport beside the socket
+  });
+
+  it("keeps trying while the server stays down, one attempt at a time", async () => {
+    sse = installFakeSse({ status: 503 });
+    subscribe();
+    await forceSseFallback(sockets);
+    const before = sockets.sockets.length;
+
+    for (let i = 1; i <= 3; i += 1) {
+      await act(async () => {
+        sockets.last.serverClose();
+        await flushStream();
+      });
+      await advance(16_000);
+      expect(sockets.sockets).toHaveLength(before + i);
+    }
+  });
+
+  it.each([401, 403])("does not retry when the stream answers %i", async (status) => {
+    sse = installFakeSse({ status });
+    const { result } = subscribe();
+    await forceSseFallback(sockets);
+    const before = sockets.sockets.length;
+
+    await advance(60_000);
+    expect(sockets.sockets).toHaveLength(before);
+    expect(result.current.getSessionMode(SESSION)).toBe("closed");
+  });
+
+  it("unmounting during the wait opens no socket", async () => {
+    const { unmount } = subscribe();
+    await forceSseFallback(sockets);
+    await endSse();
+    const before = sockets.sockets.length;
+
+    unmount();
+    await advance(60_000);
+    expect(sockets.sockets).toHaveLength(before);
+    expect(sse.streams).toHaveLength(1);
+  });
+});
