@@ -7,13 +7,13 @@ blocks instead of a plain string:
     {"type": "image", "data": "<base64>", "media_type": "image/png"}
 
 Each LLM adapter calls :func:`convert_messages` to map those blocks to its
-provider's wire format. Messages whose ``content`` is a plain string (today's
-overwhelming common case) pass through untouched, so wiring this in is purely
-additive and low-risk.
+provider's wire format. For Anthropic it also maps tool calls and their results.
+Other messages whose ``content`` is a plain string pass through untouched.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Literal
 
@@ -83,18 +83,71 @@ def build_image_message(
 
 
 def convert_messages(messages: list[dict[str, Any]], target: Provider) -> list[dict[str, Any]]:
-    """Return a new message list with neutral image blocks mapped to *target* format.
+    """Return a new message list with content blocks and tool turns in *target* format.
 
-    Messages whose ``content`` is not a list are returned unchanged. The input
-    list and its dicts are never mutated.
+    The input list and its dicts are never mutated.
     """
     out: list[dict[str, Any]] = []
     for msg in messages:
+        if target == "openai" and "is_error" in msg:
+            msg = {k: v for k, v in msg.items() if k != "is_error"}  # not in OpenAI's format
         content = msg.get("content")
         if not isinstance(content, list):
             out.append(msg)
             continue
         out.append({**msg, "content": _convert_blocks(content, target)})
+    return _anthropic_tool_turns(out) if target == "anthropic" else out
+
+
+def as_blocks(content: Any) -> list[dict[str, Any]]:
+    """Message content as a list of blocks the caller may change."""
+    if isinstance(content, list):
+        return [
+            dict(b) if isinstance(b, dict) else {"type": "text", "text": str(b)} for b in content
+        ]
+    return [{"type": "text", "text": str(content or "")}]
+
+
+def _tool_input(arguments: Any) -> dict[str, Any]:
+    try:
+        parsed = json.loads(arguments or "{}") if isinstance(arguments, str) else arguments
+    except ValueError:
+        parsed = None  # the call was already answered with an error; the API needs an object
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _anthropic_tool_turns(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """OpenAI tool calls and ``role: tool`` answers as ``tool_use`` and ``tool_result`` blocks.
+
+    Anthropic wants every result of one assistant turn in the user message right after it. A
+    screenshot sent between two parallel results therefore moves behind them.
+    """
+    out: list[dict[str, Any]] = []
+    results: list[dict[str, Any]] | None = None
+    for msg in messages:
+        kept = {k: v for k, v in msg.items() if k in ("role", "content", "cache_control")}
+        if msg.get("role") == "tool":
+            result = {
+                "type": "tool_result",
+                "tool_use_id": msg.get("tool_call_id", ""),
+                "content": msg.get("content") or "",
+                **{k: msg[k] for k in ("is_error", "cache_control") if msg.get(k)},
+            }
+            if results is None:
+                results = []
+                out.append({"role": "user", "content": results})
+            results.append(result)
+            continue
+        if msg.get("role") == "assistant":
+            results = None
+        if msg.get("tool_calls"):
+            blocks = as_blocks(msg["content"]) if msg.get("content") else []
+            for call in msg["tool_calls"]:
+                func = call["function"]
+                use = {"type": "tool_use", "id": call["id"], "name": func["name"]}
+                blocks.append({**use, "input": _tool_input(func.get("arguments"))})
+            kept["content"] = blocks
+        out.append(kept)
     return out
 
 

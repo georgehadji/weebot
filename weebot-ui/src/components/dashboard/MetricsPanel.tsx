@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Activity, Clock, Cpu, Database } from "lucide-react";
+import { Activity, Cpu, Database } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { useIntlContext } from "@/hooks/useIntlContext";
@@ -11,11 +11,9 @@ import { useAnnounce } from "@/providers/AnnouncerProvider";
 interface Metrics {
   activeSessions: number;
   totalSessions: number;
-  avgResponseTime: number;
   cpuUsage: number;
   memoryUsage: number;
   dbSize: string;
-  requestsPerMinute: number;
 }
 
 interface MetricsPanelProps {
@@ -74,26 +72,6 @@ export function MetricsPanel({ metrics }: MetricsPanelProps) {
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between pb-2">
-          <CardTitle render={h3} className="text-sm font-medium">Avg Response Time</CardTitle>
-          <Clock className={ICON} aria-hidden="true" />
-        </CardHeader>
-        <CardContent>
-          <div className={VALUE}>
-            {formatNumber(metrics.avgResponseTime, ctx, {
-              style: "unit",
-              unit: "millisecond",
-              unitDisplay: "narrow",
-              maximumFractionDigits: 0,
-            })}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Last hour average
-          </p>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between pb-2">
           <CardTitle render={h3} className="text-sm font-medium">CPU Usage</CardTitle>
           <Cpu className={ICON} aria-hidden="true" />
         </CardHeader>
@@ -123,19 +101,6 @@ export function MetricsPanel({ metrics }: MetricsPanelProps) {
           <div className={VALUE}>{metrics.dbSize}</div>
           <p className="text-xs text-muted-foreground">
             SQLite storage
-          </p>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between pb-2">
-          <CardTitle render={h3} className="text-sm font-medium">Requests/Min</CardTitle>
-          <Activity className={ICON} aria-hidden="true" />
-        </CardHeader>
-        <CardContent>
-          <div className={VALUE}>{formatNumber(metrics.requestsPerMinute, ctx)}</div>
-          <p className="text-xs text-muted-foreground">
-            Average over last 5 min
           </p>
         </CardContent>
       </Card>

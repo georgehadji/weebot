@@ -1,9 +1,11 @@
 "use client";
 
-import { useReducer } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { AlertCircle, Loader2, Terminal } from "lucide-react";
+import { StateView } from "@/components/common/StateView";
 import { Badge } from "@/components/ui/badge";
 import { useSessionEvents } from "@/hooks/useSessionEvents";
+import { api } from "@/lib/api";
 import { ToolEvent } from "@/types/events";
 
 interface ToolsTabProps {
@@ -20,23 +22,69 @@ interface ToolsTabProps {
 function upsertCall(calls: ToolEvent[], event: ToolEvent): ToolEvent[] {
   const at = calls.findIndex((c) => c.tool_call_id === event.tool_call_id);
   if (at === -1) return [event, ...calls];
+  // A history snapshot and the live feed overlap: a finished call never goes back to running.
+  if (calls[at].status === "called" && event.status === "calling") return calls;
   const next = calls.slice();
   next[at] = event;
   return next;
 }
 
-export function ToolsTab({ sessionId }: ToolsTabProps) {
-  const [calls, upsert] = useReducer(upsertCall, []);
-  // Failures are announced by announcementFor's `tool` case; this list is not a live region.
-  useSessionEvents(sessionId, (event) => {
-    if (event.type === "tool") upsert(event as ToolEvent);
-  });
+/** One live event, or a history snapshot (oldest first) with the calls already shown on top. */
+function callsReducer(calls: ToolEvent[], action: ToolEvent | ToolEvent[]): ToolEvent[] {
+  if (!Array.isArray(action)) return upsertCall(calls, action);
+  return calls.reduceRight(upsertCall, action.reduce(upsertCall, []));
+}
 
-  if (calls.length === 0) {
+export function ToolsTab({ sessionId }: ToolsTabProps) {
+  const [calls, dispatch] = useReducer(callsReducer, []);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const reload = () => setAttempt((n) => n + 1);
+
+  // Failures are announced by announcementFor's `tool` case; this list is not a live region.
+  useSessionEvents(
+    sessionId,
+    (event) => {
+      if (event.type === "tool") dispatch(event as ToolEvent);
+    },
+    reload // the stream replays nothing, so fetch what was missed
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    api.sessions
+      .events(sessionId)
+      .then((events) => {
+        if (cancelled) return;
+        dispatch(events.filter((e): e is ToolEvent => e.type === "tool"));
+        setError(null);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load tool calls");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, attempt]);
+
+  if (loading && calls.length === 0) {
+    return (
+      <div role="status" className="flex flex-1 items-center justify-center py-8">
+        <Loader2 className="h-4 w-4 motion-safe:animate-spin text-muted-foreground" aria-hidden="true" />
+        <span className="sr-only">Loading tool calls…</span>
+      </div>
+    );
+  }
+
+  if (calls.length === 0 && !error) {
     return <p className="p-4 text-xs text-muted-foreground">No tool calls yet.</p>;
   }
 
-  return (
+  const list = (
     <ul className="space-y-1.5 p-2">
       {calls.map((call) => (
         <li
@@ -54,6 +102,17 @@ export function ToolsTab({ sessionId }: ToolsTabProps) {
         </li>
       ))}
     </ul>
+  );
+
+  if (!error) return list;
+  // Calls seen live stay listed under the failure.
+  return (
+    <>
+      <StateView state={{ status: "error", message: error }} errorTitle="Couldn’t load tool calls" onRetry={reload}>
+        {() => null}
+      </StateView>
+      {list}
+    </>
   );
 }
 

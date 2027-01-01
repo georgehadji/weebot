@@ -20,7 +20,8 @@
  * connection falls back to polling /api/events/stream (SSE) and filters
  * client-side by session_id — that endpoint is a real, working, all-events
  * stream (unlike the old useEventSource.ts, which polled a REST endpoint
- * the backend never implemented).
+ * the backend never implemented). When that stream ends, the WebSocket is tried again at the
+ * capped delay, for as long as anyone is listening; only a refused key ends the retries.
  */
 
 import {
@@ -118,13 +119,14 @@ export function EventStreamProvider({ children }: { children: React.ReactNode })
     sessionConnections.current.delete(sessionId);
   }, []);
 
-  const startSessionSSE = useCallback((sessionId: string, conn: SessionConnection) => {
+  const startSessionSSE = useCallback((sessionId: string, conn: SessionConnection, retry: () => void) => {
     const controller = new AbortController();
     conn.sseController = controller;
     conn.mode = "sse";
     forceRender((n) => n + 1);
 
     (async () => {
+      let refused = false;
       try {
         const token = getWsToken();
         const headers: Record<string, string> = {};
@@ -133,7 +135,9 @@ export function EventStreamProvider({ children }: { children: React.ReactNode })
           headers,
           signal: controller.signal,
         });
-        if (!response.ok || !response.body) return; // `finally` marks the connection closed
+        // A refused key will be refused again; anything else (a 503 from the proxy) may pass.
+        refused = response.status === 401 || response.status === 403;
+        if (!response.ok || !response.body) return; // `finally` settles the connection
         // The stream is live. The socket was down for the retries before this, so refetch
         // what it missed now: earlier, an event could fall between the snapshot and the connect.
         conn.reconnectListeners.forEach((l) => l());
@@ -175,7 +179,10 @@ export function EventStreamProvider({ children }: { children: React.ReactNode })
         // over a feed that delivered nothing, forever.
         if (!controller.signal.aborted) {
           conn.sseController = null;
-          conn.mode = "closed";
+          conn.mode = refused ? "closed" : "connecting";
+          if (!refused) {
+            conn.reconnectTimer = setTimeout(retry, BASE_RECONNECT_DELAY_MS * 2 ** (MAX_RECONNECT_ATTEMPTS - 1));
+          }
           forceRender((n) => n + 1);
         }
       }
@@ -221,7 +228,7 @@ export function EventStreamProvider({ children }: { children: React.ReactNode })
             const delay = BASE_RECONNECT_DELAY_MS * 2 ** (conn.reconnectAttempts - 1);
             conn.reconnectTimer = setTimeout(open, delay);
           } else {
-            startSessionSSE(sessionId, conn);
+            startSessionSSE(sessionId, conn, open);
           }
         };
 

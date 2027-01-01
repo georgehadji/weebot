@@ -300,26 +300,30 @@ class AsyncEventStore(EventStorePort):
         """Sum llm_call_completed rows newer than *window_hours* (W4.2, F23)."""
         pool = await self._get_pool()
         rows = await pool.execute_read(
-            """SELECT model, SUM(cost) AS cost, SUM(tokens_used) AS tokens,
-                      COUNT(*) AS calls
+            """SELECT date(timestamp) AS day, model, SUM(cost) AS cost,
+                      SUM(tokens_used) AS tokens, COUNT(*) AS calls
                FROM events
                WHERE event_type = 'llm_call_completed'
                  AND timestamp >= datetime('now', ?)
-               GROUP BY model""",
+               GROUP BY day, model
+               ORDER BY day""",
             (f"-{int(window_hours)} hours",),
         )
-        by_model = {
-            row["model"] or "unknown": {
-                "cost": row["cost"] or 0.0,
-                "tokens": row["tokens"] or 0,
-                "calls": row["calls"],
-            }
-            for row in rows
-        }
+        total = {"cost": 0.0, "tokens": 0, "calls": 0}
+        by_model: dict[str, dict[str, Any]] = {}
+        by_day: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            model = by_model.setdefault(row["model"] or "unknown", dict.fromkeys(total, 0))
+            day = by_day.setdefault(row["day"], dict.fromkeys(total, 0))
+            for bucket in (total, model, day):
+                bucket["cost"] += row["cost"] or 0.0
+                bucket["tokens"] += row["tokens"] or 0
+                bucket["calls"] += row["calls"]
         return {
-            "total_cost": sum(m["cost"] for m in by_model.values()),
-            "total_tokens": sum(m["tokens"] for m in by_model.values()),
-            "calls": sum(m["calls"] for m in by_model.values()),
+            "total_cost": total["cost"],
+            "total_tokens": total["tokens"],
+            "calls": total["calls"],
+            "by_day": by_day,
             "by_model": by_model,
         }
 
