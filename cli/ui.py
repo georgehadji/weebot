@@ -19,12 +19,25 @@ import os
 import sys
 from typing import Any
 
+import click
+
 logger = logging.getLogger(__name__)
+
+
+def print_plain(text: str) -> None:
+    """Print text that is not ours (a diff, a model's answer, a file) exactly as it is.
+
+    ``console.print`` reads ``[x]`` as markup: it drops the text or raises on ``[/x]``.
+    Use ``rich.markup.escape`` for such text inside a template, a table or a panel.
+    """
+    click.echo(text)
+
 
 # rich is optional — graceful fallback to plain logging
 try:
     from rich.console import Console
     from rich.live import Live
+    from rich.markup import escape
     from rich.tree import Tree
     from rich.panel import Panel
     from rich.text import Text
@@ -74,7 +87,7 @@ class AgenticUI:
         if _RICH_AVAILABLE and self._tree is not None:
             panel = Panel(
                 Text(f"{tool_name}({arguments[:80]})", style="bold yellow"),
-                title=f"🔧 {tool_name}",
+                title=f"🔧 {escape(tool_name)}",
                 border_style="yellow",
                 width=80,
             )
@@ -129,7 +142,7 @@ class AgenticUI:
             self._console.print(
                 Panel(
                     f"[bold red]⚠️  Tool requires approval[/bold red]\n"
-                    f"Tool: {tool}\nArgs: {args}\nReason: {reason}",
+                    f"Tool: {escape(tool)}\nArgs: {escape(args)}\nReason: {escape(reason)}",
                     border_style="red",
                 )
             )

@@ -18,6 +18,7 @@ What stands between a model's `file_editor` edit and the file: where the edit la
 - `apply_patch(text, old, new, strategies=STRATEGIES)` tries seven pure strategies strictest first; the first that finds the text decides: one place applies, several refuse (with line numbers), none falls through (`weebot/application/services/patch_matching.py`). A line-based match re-indents the replacement.
 - `FileStateRegistry`: `record(path)`, `check(path)`, `purge()`; an LRU of `(mtime_ns, size, sha256)` per path (`weebot/application/services/file_state.py`).
 - `SyntaxCheckPort.check(path, text)`; `InProcessSyntaxCheck` covers `.py`, `.json`, `.ipynb`, `.toml`, `.yaml`/`.yml` (`weebot/application/ports/syntax_check_port.py`, `weebot/infrastructure/adapters/syntax_check.py`).
+- One writer: `_write_atomic` (`weebot/tools/file_editor.py`) serves `create`, `write_large` and every edit. It keeps the line ending and the mode of an existing file; a new file gets LF, or CRLF for `.bat` and `.cmd`.
 
 ## Connected to
 Used by `StrReplaceEditorTool` (`weebot/tools/file_editor.py`), which gets the registry and the checker from `Container.tool_wiring` (`weebot/application/di/_factories.py`); both are bound in `weebot/application/di/_capabilities.py`. The registry is one per container, not per session. Not the same as `WorkspaceCheckpoint`, which snapshots the workspace for undo.

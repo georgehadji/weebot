@@ -3,7 +3,9 @@ from pathlib import Path
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from datetime import UTC
+from cli.ui import print_plain
 from weebot.config.constants import DB_SESSIONS_PATH
 
 console = Console()
@@ -166,7 +168,7 @@ def benchmark_run(
             result = await runner.run_task(task, sample_idx)
         finally:
             await tools.teardown()
-        console.print(json.dumps(result.to_dict(), indent=2))
+        print_plain(json.dumps(result.to_dict(), indent=2))
         status = "[green]PASS[/green]" if result.passed else "[red]FAIL[/red]"
         console.print(f"Score: {result.score:.3f}  {status}")
 
@@ -237,7 +239,7 @@ def benchmark_report(results_file: str) -> None:
         console.print(
             f"  {status} {r['task_id']}[{r['sample_idx']}]  "
             f"score={r['score']:.3f}  "
-            f"answer={r.get('answer', '')!r}"
+            f"answer={escape(repr(r.get('answer', '')))}"
         )
 
 
@@ -405,11 +407,12 @@ def harness_evolve(
                     # half that makes the hold visible.
                     question = getattr(event, "question", "")
                     if question:
-                        console.print(f"\n[yellow]⏸ Approval required:[/yellow]\n{question}")
+                        console.print("\n[yellow]⏸ Approval required:[/yellow]")
+                        print_plain(question)
                     elif getattr(event, "message", ""):
-                        console.print(f"  {event.message}")
+                        console.print(f"  {escape(event.message)}")
             except Exception as exc:
-                console.print(f"[red]Iteration failed: {exc}[/red]")
+                console.print(f"[red]Iteration failed: {escape(str(exc))}[/red]")
                 break
 
             held = flow.held_for_approval()
