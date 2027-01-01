@@ -7,12 +7,18 @@ from typing import Any, ClassVar
 from weebot.domain.models.output_trust import OutputTrust
 
 from weebot.tools.base import BaseTool, ToolResult
-from weebot.scheduling.scheduler import SchedulingManager, process_scheduler
+from weebot.scheduling.scheduler import ScheduledJob, SchedulingManager, process_scheduler
 
 
 def get_scheduler() -> SchedulingManager:
     """The process's scheduler: the same one the web app starts, not a second instance."""
     return process_scheduler()
+
+
+def _status(job: ScheduledJob) -> str:
+    if job.cannot_run:
+        return "cannot run (shell command; nothing executes it)"
+    return job.status
 
 
 class ScheduleTool(BaseTool):
@@ -120,17 +126,6 @@ class ScheduleTool(BaseTool):
             if action == "create_job":
                 if not name or not trigger_type:
                     return ToolResult(output="", error="create_job requires name and trigger_type")
-                if command and not callable_name:
-                    return ToolResult(
-                        output="",
-                        error="A job cannot run a shell command: nothing executes it. Ask the "
-                        "user to run `python -m cli.main cron-agent create` for a scheduled task.",
-                    )
-                if not (callable_name or command):
-                    return ToolResult(
-                        output="", error="create_job requires either callable_name or command"
-                    )
-
                 job_id = job_id or str(uuid.uuid4())[:8]
                 trigger_config = trigger_config or {}
 
@@ -157,7 +152,7 @@ class ScheduleTool(BaseTool):
                 for job in jobs[:10]:  # Limit to first 10
                     output += (
                         f"• {job.job_id}: {job.name}\n"
-                        f"  Status: {job.status}, Enabled: {job.enabled}\n"
+                        f"  Status: {_status(job)}, Enabled: {job.enabled}\n"
                         f"  Trigger: {job.trigger_type}\n"
                         f"  Runs: {job.run_count}, Errors: {job.error_count}\n"
                     )
@@ -181,7 +176,7 @@ class ScheduleTool(BaseTool):
                 output = (
                     f"Job: {job.job_id}\n"
                     f"Name: {job.name}\n"
-                    f"Status: {job.status}\n"
+                    f"Status: {_status(job)}\n"
                     f"Trigger: {job.trigger_type}\n"
                     f"Config: {job.trigger_config}\n"
                     f"Runs: {job.run_count}\n"

@@ -112,19 +112,19 @@ class TestSchedulingManager:
             self.cleanup_temp_db(tmpdir)
 
     @pytest.mark.asyncio
-    async def test_create_job_with_command(self):
-        """Test creating job with command."""
+    async def test_create_job_with_command_is_refused(self):
+        """A shell command is refused: nothing executes it."""
         db_path, tmpdir = self.make_temp_db()
         try:
             manager = SchedulingManager(db_path=db_path)
-            job = await manager.create_job(
-                job_id="job1",
-                name="Test Job",
-                trigger_type="interval",
-                trigger_config={"seconds": 60},
-                command="echo hello",
-            )
-            assert job.command == "echo hello"
+            with pytest.raises(ValueError):
+                await manager.create_job(
+                    job_id="job1",
+                    name="Test Job",
+                    trigger_type="interval",
+                    trigger_config={"seconds": 60},
+                    command="echo hello",
+                )
         finally:
             self.cleanup_temp_db(tmpdir)
 

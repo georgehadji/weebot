@@ -7,7 +7,6 @@ import sqlite3
 from contextlib import closing
 import json
 import logging
-import re
 from dataclasses import dataclass, asdict
 from datetime import UTC, datetime, timedelta
 from enum import Enum
@@ -18,6 +17,9 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from apscheduler.triggers.date import DateTrigger
+
+from weebot.domain.models.cron_job import CronExpression
+import weebot.scheduling.cron_agent_store as cron_agent_store
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +38,10 @@ class JobStatus(Enum):
 _CANCELLED = "cancelled"
 _INTERRUPTED = "interrupted"
 _RUN_LEASE = timedelta(minutes=30)  # how long a RUNNING row is believed before it is taken over
+_NO_SHELL = (
+    "A job cannot run a shell command: nothing executes it. Ask the user to run "
+    "`python -m cli.main cron-agent create` for a scheduled task."
+)
 
 
 def _is_one_shot(job: ScheduledJob) -> bool:
@@ -95,6 +101,11 @@ class ScheduledJob:
         if self.trigger_config is None:
             self.trigger_config = {}
 
+    @property
+    def cannot_run(self) -> bool:
+        """A shell-command row stored before create_job refused them."""
+        return bool(self.command) and not self.callable_name
+
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         data = asdict(self)
@@ -114,64 +125,6 @@ class ScheduledJob:
         if isinstance(data.get("trigger_config"), str):
             data["trigger_config"] = json.loads(data["trigger_config"])
         return cls(**data)
-
-
-_WEEKDAYS = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
-
-
-def _cron_weekdays(field: str) -> str:
-    """A cron weekday field as names: cron counts from Sunday (0 or 7), APScheduler from Monday."""
-    if not re.search(r"\d", field):
-        return field
-    field = re.sub(r"[a-z]+", lambda m: str(_WEEKDAYS.index(m.group())), field.lower())
-    days: set[int] = set()
-    for part in field.split(","):
-        span, _, step = part.partition("/")
-        low, _, high = ("0-6" if span == "*" else span).partition("-")
-        days |= {d % 7 for d in range(int(low), int(high or low) + 1, int(step or 1))}
-    if not days:
-        raise ValueError(f"Invalid cron weekday field: {field!r}")
-    return ",".join(_WEEKDAYS[d] for d in sorted(days))
-
-
-def _parse_cron_expression(expr: str) -> dict:
-    """Parse a cron expression into a dict of keyword args for CronTrigger.
-
-    Supports standard 5-field cron expressions (min hour dom mon dow)
-    and simple interval expressions like "30min", "1h", "2hours".
-    """
-    import re as _cron_re
-
-    expr = expr.strip().lower()
-
-    m = _cron_re.match(r"^(\d+)\s*(min|mins|m)$", expr)
-    if m:
-        return {"minute": f"*/{m.group(1)}"}
-    m = _cron_re.match(r"^(\d+)\s*(h|hour|hours)$", expr)
-    if m:
-        return {"hour": f"*/{m.group(1)}"}
-
-    parts = expr.split()
-    if len(parts) == 5:
-        return {
-            "minute": parts[0],
-            # "*/24" (saved by an older `cron schedule`) is midnight; APScheduler rejects it.
-            "hour": "0" if parts[1] == "*/24" else parts[1],
-            "day": parts[2],
-            "month": parts[3],
-            "day_of_week": _cron_weekdays(parts[4]),
-        }
-    if len(parts) == 6:
-        return {
-            "second": parts[0],
-            "minute": parts[1],
-            "hour": parts[2],
-            "day": parts[3],
-            "month": parts[4],
-            "day_of_week": _cron_weekdays(parts[5]),
-        }
-
-    raise ValueError(f"Unrecognized cron expression: {expr!r}")
 
 
 class SchedulingManager:
@@ -256,8 +209,10 @@ class SchedulingManager:
         Returns:
             ScheduledJob instance
         """
-        if not command and not callable_name:
-            raise ValueError("Either command or callable_name must be provided")
+        if command and not callable_name:
+            raise ValueError(_NO_SHELL)
+        if not callable_name:
+            raise ValueError("callable_name must be provided")
         if enabled:
             self._create_trigger(trigger_type, trigger_config)  # a bad one must not leave a row
 
@@ -302,6 +257,8 @@ class SchedulingManager:
             if hasattr(job, key):
                 setattr(job, key, value)
         new_schedule = (job.trigger_type, job.trigger_config) != old_schedule
+        if kwargs.get("command") and job.cannot_run:
+            raise ValueError(_NO_SHELL)
 
         # A bad trigger raises here, with the live job and the row still untouched.
         if job.enabled or new_schedule:
@@ -742,25 +699,22 @@ class SchedulingManager:
         container (the web server's lifespan does); without one nothing loads.
 
         Args:
-            jobs_path: Path to cron_jobs.json. Defaults to ~/.weebot/cron_jobs.json.
+            jobs_path: Path to cron_jobs.json. Defaults to the store's.
             container: The entry point's DI container.
 
         Returns:
             Number of cron agent jobs loaded.
         """
-        if jobs_path is None:
-            jobs_path = Path.home() / ".weebot" / "cron_jobs.json"
+        jobs_path = jobs_path or cron_agent_store.CRON_JOBS_PATH
         if not jobs_path.exists():
             return 0
         if container is None:
             logger.warning("Cron agent jobs not loaded: no container was passed")
             return 0
 
-        import json
-
         try:
-            data = json.loads(await asyncio.to_thread(jobs_path.read_text, encoding="utf-8"))
-        except (json.JSONDecodeError, OSError) as exc:
+            data = await asyncio.to_thread(cron_agent_store.load_jobs, jobs_path)
+        except OSError as exc:
             logger.error("Failed to read cron jobs from %s: %s", jobs_path, exc)
             return 0
 
@@ -776,7 +730,7 @@ class SchedulingManager:
             )
             schedule = job_data.get("schedule", "0 * * * *")
             try:
-                trigger_config = _parse_cron_expression(schedule)
+                trigger_config = CronExpression.parse(schedule).trigger_fields()
                 if (existing := self.get_job(job_id)) is not None:
                     if existing.trigger_config != trigger_config:  # edited, or stored a day off
                         await self.update_job(job_id, trigger_config=trigger_config)
@@ -797,36 +751,10 @@ class SchedulingManager:
         return loaded
 
     @staticmethod
-    def _record_cron_agent_run(jobs_path: Path, job_id: str, result: str) -> None:
-        """Stamp one run on *job_id*'s record, from a fresh read and an atomic write.
-
-        The file can change while a run is in flight (``cron-agent create`` or ``delete``),
-        so the copy read before the run must not be written back.
-        """
-        import json
-
-        from weebot.core.durable_state import write_text_atomic
-
-        try:
-            raw = json.loads(jobs_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError) as exc:
-            logger.error("Cron jobs file %s unreadable, run not recorded: %s", jobs_path, exc)
-            return
-        record = raw.get(job_id)
-        if record is None:
-            return  # deleted while it ran
-        record["last_run_at"] = datetime.now(UTC).isoformat()
-        record["last_result"] = result[:500]
-        record["run_count"] = record.get("run_count", 0) + 1
-        write_text_atomic(jobs_path, json.dumps(raw, indent=2))
-
-    @staticmethod
     def _cron_agent_callable(job_id: str, jobs_path: Path, container: Any):
         """An argument-less coroutine function that runs cron agent job *job_id*."""
 
         async def _run() -> None:
-            import json
-
             from weebot.application.ports.llm_port import LLMPort
             from weebot.application.ports.state_repo_port import StateRepositoryPort
             from weebot.application.services.cron_agent_runner import CronAgentRunner
@@ -834,7 +762,7 @@ class SchedulingManager:
             from weebot.domain.models.cron_job import CronJobRecord
 
             try:
-                raw = json.loads(await asyncio.to_thread(jobs_path.read_text, encoding="utf-8"))
+                raw = await asyncio.to_thread(cron_agent_store.read_jobs, jobs_path)
                 data = raw.get(job_id)
                 if data is None:
                     logger.error("Cron job %s not found in %s", job_id, jobs_path)
@@ -849,9 +777,7 @@ class SchedulingManager:
                 )
                 result = await runner.run(job)
                 await CronDeliveryService().deliver(job, result)
-                await asyncio.to_thread(
-                    SchedulingManager._record_cron_agent_run, jobs_path, job_id, result
-                )
+                await asyncio.to_thread(cron_agent_store.record_run, job_id, result, jobs_path)
                 # shortcut: CronAgentRunner reports its own failures and timeouts as result
                 # text; have it raise (or return a status) and drop this prefix match.
                 if result.startswith("\u26a0\ufe0f Cron job"):

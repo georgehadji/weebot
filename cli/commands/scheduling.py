@@ -28,7 +28,10 @@ def cron_schedule(schedule_text: tuple[str, ...], task: str, name: str | None) -
         weebot cron schedule "every day at 9am" --task "Run daily report"
         weebot cron schedule "every Monday" --task "Weekly security audit"
     """
-    from cli.commands.cron_agent import cron_create
+    import uuid
+
+    from cli.commands.cron_agent import add_and_report
+    from weebot.domain.models.cron_job import CronJobRecord
     from weebot.scheduling.nl_cron import parse_schedule
 
     text = " ".join(schedule_text)
@@ -39,11 +42,14 @@ def cron_schedule(schedule_text: tuple[str, ...], task: str, name: str | None) -
             "Try: 'every day at 9am', 'every Monday at 2pm', 'every 3 hours'."
         )
     # A task given to the agent is a cron-agent job: the server loads and runs those.
-    click.get_current_context().invoke(
-        cron_create,
-        schedule=parsed["cron_expression"],
-        prompt=task,
-        name=name or f"Scheduled: {task[:40]}",
+    add_and_report(
+        CronJobRecord(
+            id=f"cron-{uuid.uuid4().hex[:8]}",
+            name=name or f"Scheduled: {task[:40]}",
+            schedule=parsed["cron_expression"],
+            prompt=task,
+            attached_toolsets=["automation"],
+        )
     )
     console.print(f"Runs {parsed['description']}. See `cron-agent list` to manage it.")
 
@@ -77,6 +83,8 @@ def cron_list() -> None:
                 else j.trigger_type
             )
             enabled = "✓" if getattr(j, "enabled", True) else "✗"
+            if j.cannot_run:
+                enabled = "cannot run"
             table.add_row(
                 getattr(j, "job_id", "?")[:12],
                 getattr(j, "name", "?")[:40],

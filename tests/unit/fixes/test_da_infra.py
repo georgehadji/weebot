@@ -11,7 +11,8 @@ import pytest
 from apscheduler.triggers.cron import CronTrigger
 
 from weebot.scheduling.nl_cron import parse_schedule
-from weebot.scheduling.scheduler import ScheduledJob, SchedulingManager, _parse_cron_expression
+from weebot.domain.models.cron_job import CronExpression
+from weebot.scheduling.scheduler import ScheduledJob, SchedulingManager
 
 
 @pytest.mark.parametrize("text", ["every 3 months", "every 90 minutes", "every 0 hours"])
@@ -30,17 +31,17 @@ def test_a_schedule_that_cannot_run_as_asked_is_refused(text):
 )
 def test_interval_schedules_yield_a_valid_trigger(text, expr):
     assert parse_schedule(text)["cron_expression"] == expr
-    CronTrigger(**_parse_cron_expression(expr))
+    CronTrigger(**CronExpression.parse(expr).trigger_fields())
 
 
 def test_a_stored_every_24_hours_expression_still_loads():
-    CronTrigger(**_parse_cron_expression("0 */24 * * *"))
+    CronTrigger(**CronExpression.parse("0 */24 * * *").trigger_fields())
 
 
 @pytest.mark.parametrize("text", ["daily", "1d", "@daily"])
 def test_an_unknown_expression_is_not_silently_hourly(text):
     with pytest.raises(ValueError):
-        _parse_cron_expression(text)
+        CronExpression.parse(text).trigger_fields()
 
 
 @pytest.mark.asyncio

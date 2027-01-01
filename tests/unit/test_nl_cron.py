@@ -30,23 +30,21 @@ class TestNLCronParser:
 
         result = parse_schedule("every weekday at 8am")
         assert result is not None
-        assert result["cron_expression"] == "0 8 * * 1-5"
+        assert result["cron_expression"] == "0 8 * * mon-fri"
 
     def test_every_monday(self):
         from weebot.scheduling.nl_cron import parse_schedule
 
         result = parse_schedule("every Monday at 2pm")
         assert result is not None
-        assert result["cron_expression"] == "0 14 * * 1"
+        assert result["cron_expression"] == "0 14 * * mon"
 
     def test_every_monday_and_wednesday(self):
         from weebot.scheduling.nl_cron import parse_schedule
 
         result = parse_schedule("every Monday and Wednesday at 10am")
         assert result is not None
-        # Should contain 1 and 3
-        assert "1" in result["cron_expression"]
-        assert "3" in result["cron_expression"]
+        assert result["cron_expression"] == "0 10 * * mon,wed"
 
     def test_every_3_hours(self):
         from weebot.scheduling.nl_cron import parse_schedule
@@ -74,7 +72,7 @@ class TestNLCronParser:
 
         result = parse_schedule("weekly on Friday at 5pm")
         assert result is not None
-        assert "0 17 * * 5" in result["cron_expression"]
+        assert "0 17 * * fri" in result["cron_expression"]
 
     def test_monthly_on_1st(self):
         from weebot.scheduling.nl_cron import parse_schedule
