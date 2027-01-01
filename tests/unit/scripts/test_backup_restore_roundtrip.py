@@ -29,6 +29,8 @@ import importlib.util
 import logging
 import pathlib
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import time
 
@@ -311,6 +313,65 @@ class TestPreRestoreNet:
         path = backup.backup_database(src, dest_dir, "net2")
 
         assert restore.restore(path, tmp_path / "fresh.sqlite") is None
+
+
+def _crash_with_rows_in_wal(path: pathlib.Path, rows: list[tuple]) -> None:
+    """Commit *rows* and exit without closing, so they stay in the ``-wal``."""
+    code = (
+        "import os, sqlite3, sys\n"
+        "conn = sqlite3.connect(sys.argv[1])\n"
+        "conn.execute('PRAGMA journal_mode=WAL')\n"
+        "conn.execute('PRAGMA wal_autocheckpoint=0')\n"
+        f"conn.executemany('INSERT INTO t VALUES (?, ?, ?, ?)', {rows!r})\n"
+        "conn.commit()\n"
+        "os._exit(0)\n"
+    )
+    subprocess.run([sys.executable, "-c", code, str(path)], check=True)
+    assert path.with_name(path.name + "-wal").stat().st_size > 0
+
+
+class TestRestoreAfterACrash:
+    """A server that did not shut down cleanly leaves its newest rows in ``-wal``."""
+
+    def _backup_then_crash(self, tmp_path) -> tuple[pathlib.Path, pathlib.Path]:
+        live = tmp_path / "live.sqlite"
+        dest_dir = tmp_path / "b"
+        dest_dir.mkdir()
+        _write_db(live, [(1, "backed up", 1.0, b"b")])
+        path = backup.backup_database(live, dest_dir, "crash")
+        _crash_with_rows_in_wal(live, [(2, "after the backup", 2.0, b"a")])
+        return path, live
+
+    def test_the_restored_database_is_the_backup(self, tmp_path):
+        path, live = self._backup_then_crash(tmp_path)
+        assert restore.main(["--backup", str(path), "--dest", str(live), "--force"]) == 0
+        assert _read_db(live) == [(1, "backed up", 1.0, b"b")]
+
+    def test_the_net_keeps_the_rows_that_were_only_in_the_wal(self, tmp_path):
+        path, live = self._backup_then_crash(tmp_path)
+        everything = [(1, "backed up", 1.0, b"b"), (2, "after the backup", 2.0, b"a")]
+
+        pre_bak = restore.restore(path, live)
+        restore.restore(pre_bak, live)
+
+        assert _read_db(live) == everything
+
+    def test_a_failed_swap_puts_the_old_database_back(self, tmp_path, monkeypatch, capsys):
+        path, live = self._backup_then_crash(tmp_path)
+        real_rename = pathlib.Path.rename
+
+        def _fail_on_the_new_file(self, target):
+            if self.name.endswith(".tmp"):
+                raise PermissionError("in use")
+            return real_rename(self, target)
+
+        monkeypatch.setattr(pathlib.Path, "rename", _fail_on_the_new_file)
+        code = restore.main(["--backup", str(path), "--dest", str(live), "--force"])
+
+        assert code == 3
+        assert "completed successfully" not in capsys.readouterr().out
+        assert len(_read_db(live)) == 2
+        assert not list(tmp_path.glob("*.tmp"))
 
 
 # ---------------------------------------------------------------------------
