@@ -20,7 +20,6 @@ second copy of the table -- the second copy is what drifts.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 from typing import Any
 
@@ -287,8 +286,3 @@ def compose_agents(flow: Any, cfg: PlanActFlowConfig) -> None:
     flow._step_settings = {k: executor_kwargs.get(k) for k in _keys}
     flow._step_token_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     flow.step_skill_gaps: list = []
-
-    # Enhancement 5: subscribe to SkillGapDetected domain events
-    if flow._event_bus is not None and flow._misalignment_journal is not None:
-        with contextlib.suppress(Exception):
-            flow._event_bus.subscribe_domain(flow._on_skill_gap_detected)
