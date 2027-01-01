@@ -7,7 +7,10 @@ import uuid
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
+
+from cli.ui import print_plain
 
 from weebot.application.ports.state_repo_port import StateRepositoryPort
 from weebot.application.ports.event_bus_port import EventBusPort
@@ -71,10 +74,10 @@ def hyper_run(
             etype = getattr(event, "type", "") or getattr(event, "event_type", "")
             if etype == "error":
                 error_msg = getattr(event, "error", "") or str(event)
-                console.print(f"[red]Error: {error_msg}[/red]")
+                console.print(f"[red]Error: {escape(error_msg)}[/red]")
             elif etype == "message":
                 content = getattr(event, "message", "") or getattr(event, "content", "")
-                console.print(content[:2000])
+                print_plain(content[:2000])
             elif etype in ("plan", "step", "tool"):
                 pass  # internal flow events
             else:
@@ -108,7 +111,7 @@ def hyper_list_costs(session_id: str | None):
         table.add_column("Title", style="green")
 
         for s in sessions:
-            table.add_row(s.id[:20], s.status.value, (s.title or "")[:40])
+            table.add_row(s.id[:20], s.status.value, escape((s.title or "")[:40]))
         console.print(table)
 
     asyncio.run(_run())

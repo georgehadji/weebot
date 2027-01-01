@@ -17,6 +17,8 @@ monitor     Real-time monitoring
 
 import sys
 
+from rich.markup import escape
+
 # ── Force UTF-8 stdio (must run before any click/print output) ─────────
 # Windows consoles default stdout/stderr to the system codepage (e.g.
 # cp1253 on Greek locale), which cannot encode characters like the '→'
@@ -161,14 +163,14 @@ def _wrap_main() -> None:
 
         console = Console()
         console.print(
-            f"[red]Error [/{exc.code.value if exc.code else 'unknown'}]: {exc.message}[/red]"
+            f"[red]Error ({exc.code.value if exc.code else 'unknown'}): {escape(exc.message)}[/red]"
         )
         sys.exit(1)
     except Exception as exc:
         from rich.console import Console
 
         console = Console()
-        console.print(f"[red]Unexpected error: {exc}[/red]")
+        console.print(f"[red]Unexpected error: {escape(str(exc))}[/red]")
         sys.exit(1)
 
 
@@ -280,7 +282,7 @@ def costs(days: int) -> None:
         GetCostSummaryHandler(_event_store()).handle(GetCostSummaryQuery(window_hours=days * 24))
     )
     if not result.success:
-        console.print(f"[red]Cost summary failed: {result.error}[/red]")
+        console.print(f"[red]Cost summary failed: {escape(str(result.error))}[/red]")
         raise SystemExit(1)
     data = result.data
     table = Table(title=f"LLM cost (last {days} days)")
@@ -382,7 +384,7 @@ def _print_doctor_table(report: Any) -> None:
     table.add_column("Status", style="magenta")
     table.add_column("Details", style="green")
     for check in report.checks:
-        table.add_row(check.name, check.status, check.details)
+        table.add_row(check.name, check.status, escape(check.details))
     console.print(table)
 
 
@@ -415,7 +417,9 @@ def doctor(json_output: bool, fix: bool, dry_run: bool, validate_catalog: bool) 
             )
             for check in report_preview.checks:
                 if check.status == "warn":
-                    console.print(f"  [yellow]â\u00b0  {check.name}:[/yellow] {check.details}")
+                    console.print(
+                        f"  [yellow]â\u00b0  {check.name}:[/yellow] {escape(check.details)}"
+                    )
         return
 
     report = run_doctor(Path.cwd(), fix=fix)
@@ -437,9 +441,9 @@ def doctor(json_output: bool, fix: bool, dry_run: bool, validate_catalog: bool) 
         console.print()
         for r in report.repairs:
             if r.repaired:
-                console.print(f"  [green]â\u0153\u201c {r.check_name}:[/green] {r.message}")
+                console.print(f"  [green]â\u0153\u201c {r.check_name}:[/green] {escape(r.message)}")
             else:
-                console.print(f"  [yellow]â\u00b0  {r.check_name}:[/yellow] {r.message}")
+                console.print(f"  [yellow]â\u00b0  {r.check_name}:[/yellow] {escape(r.message)}")
 
     console.print(
         Panel(
@@ -492,7 +496,7 @@ def health(json_output: bool) -> None:
                 comp.name,
                 f"[{status_color}]{comp.status.value}[/{status_color}]",
                 f"{comp.latency_ms:.1f}",
-                comp.message,
+                escape(comp.message),
             )
 
         # Model health row
@@ -685,7 +689,7 @@ def validate_data(data_file: str, rules: str):
             issue["severity"], "white"
         )
 
-        console.print(f"[{color}]{issue['severity'].upper()}: {issue['message']}[/{color}]")
+        console.print(f"[{color}]{issue['severity'].upper()}: {escape(issue['message'])}[/{color}]")
 
 
 @research.command()

@@ -14,6 +14,8 @@ import asyncio
 import click
 from rich.console import Console
 
+from cli.ui import print_plain
+
 console = Console()
 
 
@@ -30,7 +32,7 @@ async def _run(session: str, steps: int, paths: tuple[str, ...], show_diff: bool
     refs = await port.list(session, limit=max(steps, 50))
     if list_only:
         for i, r in enumerate(refs, 1):
-            console.print(f"{i:>3}  {r.created_at:%Y-%m-%d %H:%M:%S}  {r.reason:<20} {r.id}")
+            print_plain(f"{i:>3}  {r.created_at:%Y-%m-%d %H:%M:%S}  {r.reason:<20} {r.id}")
         return
     if not refs:
         raise click.ClickException(f"no checkpoints for session {session!r}")
@@ -38,8 +40,7 @@ async def _run(session: str, steps: int, paths: tuple[str, ...], show_diff: bool
         raise click.ClickException(f"only {len(refs)} checkpoint(s) exist for {session!r}")
     ref = refs[steps - 1]
     if show_diff:
-        # Not console.print: it reads `[x]` in the code as markup and drops it.
-        click.echo(await port.diff(ref, paths=paths) or "(no changes)")
+        print_plain(await port.diff(ref, paths=paths) or "(no changes)")
         return
     report = await port.restore(ref, paths=paths)
     console.print(

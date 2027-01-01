@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import click
 from rich.console import Console
+from rich.markup import escape
 
 console = Console()
 
@@ -87,7 +88,7 @@ def cron_list() -> None:
                 enabled = "cannot run"
             table.add_row(
                 getattr(j, "job_id", "?")[:12],
-                getattr(j, "name", "?")[:40],
+                escape(getattr(j, "name", "?")[:40]),
                 str(schedule)[:20],
                 enabled,
             )
