@@ -24,17 +24,17 @@ from weebot.domain.models.session import Session, SessionStatus
     ],
 )
 def test_cron_weekday_fields(field, names):
-    from weebot.scheduling.scheduler import _parse_cron_expression
+    from weebot.domain.models.cron_job import CronExpression
 
-    assert _parse_cron_expression(f"0 9 * * {field}")["day_of_week"] == names
+    assert CronExpression.parse(f"0 9 * * {field}").trigger_fields()["day_of_week"] == names
 
 
 @pytest.mark.parametrize("field", ["5-1", "x1", "1/0"])
 def test_a_bad_weekday_is_refused(field):
-    from weebot.scheduling.scheduler import _parse_cron_expression
+    from weebot.domain.models.cron_job import CronExpression
 
     with pytest.raises(ValueError):
-        _parse_cron_expression(f"0 9 * * {field}")
+        CronExpression.parse(f"0 9 * * {field}").trigger_fields()
 
 
 @pytest.mark.asyncio

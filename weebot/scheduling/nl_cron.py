@@ -5,13 +5,13 @@ For complex cases, an LLM-based parser can be used (future enhancement).
 
 Supported patterns:
 - "every day at HH:MM" → "MM HH * * *"
-- "every weekday at HH:MM" → "MM HH * * 1-5"
-- "every Monday at HH:MM" → "MM HH * * 1"
-- "every Monday and Wednesday at HH:MM" → "MM HH * * 1,3"
+- "every weekday at HH:MM" → "MM HH * * mon-fri"
+- "every Monday at HH:MM" → "MM HH * * mon"
+- "every Monday and Wednesday at HH:MM" → "MM HH * * mon,wed"
 - "every N hours/minutes" → "*/N * * * *"
 - "every hour" → "0 * * * *"
 - "daily at HH:MM" → "MM HH * * *"
-- "weekly on Monday at HH:MM" → "MM HH * * 1"
+- "weekly on Monday at HH:MM" → "MM HH * * mon"
 - "monthly on the 1st at HH:MM" → "MM HH 1 * *"
 """
 
@@ -22,29 +22,23 @@ import re
 
 from apscheduler.triggers.cron import CronTrigger
 
-from weebot.scheduling.scheduler import _parse_cron_expression
+from weebot.domain.models.cron_job import CronExpression
 
 logger = logging.getLogger(__name__)
 
-# Day name to cron day-of-week number
-_DAY_NAMES = {
-    "monday": 1,
-    "mon": 1,
-    "tuesday": 2,
-    "tue": 2,
-    "tues": 2,
-    "wednesday": 3,
-    "wed": 3,
-    "thursday": 4,
-    "thu": 4,
-    "thur": 4,
-    "thurs": 4,
-    "friday": 5,
-    "fri": 5,
-    "saturday": 6,
-    "sat": 6,
-    "sunday": 7,
-    "sun": 7,
+# The first three letters of each spelling are the cron day name.
+_DAY_WORDS = (
+    "monday|mon|tuesday|tue|tues|wednesday|wed|thursday|thu|thur|thurs|"
+    "friday|fri|saturday|sat|sunday|sun"
+)
+_FULL_DAYS = {
+    "mon": "Monday",
+    "tue": "Tuesday",
+    "wed": "Wednesday",
+    "thu": "Thursday",
+    "fri": "Friday",
+    "sat": "Saturday",
+    "sun": "Sunday",
 }
 
 
@@ -67,7 +61,7 @@ def parse_schedule(text: str) -> dict | None:
     if parsed is None:
         return None
     try:
-        CronTrigger(**_parse_cron_expression(parsed["cron_expression"]))
+        CronTrigger(**CronExpression.parse(parsed["cron_expression"]).trigger_fields())
     except ValueError as exc:
         logger.warning("Schedule %r cannot run: %s", text, exc)
         return None
@@ -112,38 +106,36 @@ def _match_schedule(text: str) -> dict | None:
         h = hour if hour is not None else 9
         m = minute if minute is not None else 0
         return {
-            "cron_expression": f"{m} {h} * * 1-5",
+            "cron_expression": f"{m} {h} * * mon-fri",
             "description": f"Weekdays at {h:02d}:{m:02d}",
         }
 
     # Pattern 5: "every [day[,] and [day]] at X"
-    day_names = "|".join(_DAY_NAMES.keys())
-    day_match = re.search(rf"\b(({day_names})(\s+and\s+({day_names}))?)\b", text_lower)
+    day_match = re.search(rf"\b({_DAY_WORDS})\b", text_lower)
     if day_match:
         h = hour if hour is not None else 9
         m = minute if minute is not None else 0
-        days = []
-        for d in re.findall(r"(" + day_names + r")", text_lower):
-            days.append(str(_DAY_NAMES.get(d, "")))
+        # A dict drops repeats and keeps the spoken order.
+        days = dict.fromkeys(d[:3] for d in re.findall(rf"\b({_DAY_WORDS})s?\b", text_lower))
         return {
-            "cron_expression": f"{m} {h} * * {','.join(set(days))}",
-            "description": f"{', '.join(d.capitalize() for d in set(days))} at {h:02d}:{m:02d}",
+            "cron_expression": f"{m} {h} * * {','.join(days)}",
+            "description": f"{', '.join(_FULL_DAYS[d] for d in days)} at {h:02d}:{m:02d}",
         }
 
     # Pattern 6: "weekly on X at Y"
     if "weekly" in text_lower:
         h = hour if hour is not None else 9
         m = minute if minute is not None else 0
-        day_name_match = re.search(r"on\s+(" + day_names + r")\b", text_lower)
+        day_name_match = re.search(rf"on\s+({_DAY_WORDS})\b", text_lower)
         if day_name_match:
-            day_num = _DAY_NAMES.get(day_name_match.group(1), 1)
+            day = day_name_match.group(1)[:3]
             return {
-                "cron_expression": f"{m} {h} * * {day_num}",
-                "description": f"Weekly on {day_name_match.group(1).capitalize()} at {h:02d}:{m:02d}",
+                "cron_expression": f"{m} {h} * * {day}",
+                "description": f"Weekly on {_FULL_DAYS[day]} at {h:02d}:{m:02d}",
             }
         # Weekly default: Monday
         return {
-            "cron_expression": f"{m} {h} * * 1",
+            "cron_expression": f"{m} {h} * * mon",
             "description": f"Weekly on Monday at {h:02d}:{m:02d}",
         }
 

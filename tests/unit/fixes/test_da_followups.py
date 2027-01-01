@@ -9,6 +9,7 @@ from weebot.core.approval_policy import ExecApprovalPolicy
 from weebot.core.shell_segments import SegmentSyntax
 from weebot.domain.models.cron_job import CronJobRecord
 from weebot.domain.models.event import ErrorEvent
+from weebot.scheduling import cron_agent_store
 from weebot.tools.agent_reach import _redirected_command, validate
 
 
@@ -16,9 +17,9 @@ from weebot.tools.agent_reach import _redirected_command, validate
 def test_cron_agent_create_refuses_what_the_scheduler_cannot_load(
     tmp_path, monkeypatch, schedule, saved
 ):
-    monkeypatch.setattr(cron_agent, "CRON_JOBS_PATH", tmp_path / "cron_jobs.json")
+    monkeypatch.setattr(cron_agent_store, "CRON_JOBS_PATH", tmp_path / "cron_jobs.json")
     CliRunner().invoke(cron_agent.cron_create, [schedule, "do it"])
-    assert len(cron_agent._load_jobs()) == saved
+    assert len(cron_agent_store.load_jobs()) == saved
 
 
 @pytest.mark.asyncio

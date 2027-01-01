@@ -16,9 +16,9 @@ from click.testing import CliRunner
 
 def _weekdays(expr):
     from apscheduler.triggers.cron import CronTrigger
-    from weebot.scheduling.scheduler import _parse_cron_expression
+    from weebot.domain.models.cron_job import CronExpression
 
-    trig = CronTrigger(**_parse_cron_expression(expr), timezone="UTC")
+    trig = CronTrigger(**CronExpression.parse(expr).trigger_fields(), timezone="UTC")
     now, out = datetime(2027, 1, 3, tzinfo=UTC), []
     prev = None
     for _ in range(7):
@@ -52,12 +52,12 @@ def home(tmp_path, monkeypatch):
 
 
 def test_cli_cron_schedule(home, monkeypatch):
-    from cli.commands import cron_agent
     from cli.commands.scheduling import cron
+    from weebot.scheduling import cron_agent_store
 
     # The module fixes the path at import, so HOME alone could leave the real file in use.
     store = home / "cron_jobs.json"
-    monkeypatch.setattr(cron_agent, "CRON_JOBS_PATH", store)
+    monkeypatch.setattr(cron_agent_store, "CRON_JOBS_PATH", store)
     r = CliRunner().invoke(cron, ["schedule", "every day at 9am", "--task", "x"])
     assert r.exit_code == 0, r.output
     ((_, job),) = json.loads(store.read_text(encoding="utf-8")).items()

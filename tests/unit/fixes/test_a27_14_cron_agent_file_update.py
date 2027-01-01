@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 
-from weebot.scheduling.scheduler import SchedulingManager
+from weebot.scheduling.cron_agent_store import record_run
 
-record = SchedulingManager._record_cron_agent_run
+
+def record(path, job_id, result):
+    record_run(job_id, result, path)
 
 
 def test_other_jobs_added_during_the_run_are_kept(tmp_path):
