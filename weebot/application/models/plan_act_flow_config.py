@@ -120,6 +120,9 @@ class PlanActFlowConfig:
     """Whether the flow pauses for human input during execution.  ``AUTO``
     skips every gate, tool call approval, and AskHumanTool pause.  Set
     via the CLI ``--auto`` flag or programmatically."""
+    plan_review: bool = True
+    """``False`` for sub-agent flows: nobody is there to approve their plan.
+    Tool approvals and the other gates are unaffected."""
 
     # ── Critique & validation ───────────────────────────────────────
     truth_binder: TruthBinder | None = None  # TruthBinder
