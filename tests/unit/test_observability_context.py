@@ -5,6 +5,7 @@ Plan item "Phase 6" of tasks/specs/arch_audit_2026_10_remediation_plan.md.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -92,6 +93,7 @@ class TestTheBindingSites:
             _run_states=states,
             _cost_meter=None,
             _report_undelivered_steering=no_steering,
+            _recording_skill_gaps=contextlib.nullcontext,
         )
         with caplog.at_level(logging.INFO), lc.log_context(correlation_id="from-runner"):
             events = [e async for e in PlanActFlow.run(flow, "go")]
