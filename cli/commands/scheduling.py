@@ -104,10 +104,16 @@ def cron_remove(job_id: str) -> None:
     import asyncio
 
     async def _run() -> None:
+        from weebot.scheduling import cron_agent_store
         from weebot.scheduling.scheduler import SchedulingManager
 
+        # A cron-agent job left in its file would be scheduled again at the next start.
+        jobs = cron_agent_store.load_jobs()
+        saved = jobs.pop(job_id, None) is not None
+        if saved:
+            cron_agent_store.save_jobs(jobs)
         mgr = SchedulingManager()
-        if not await mgr.delete_job(job_id):
+        if not await mgr.delete_job(job_id) and not saved:
             raise click.ClickException(f"No job '{job_id}'")
         console.print(f"[green]✓[/green] Removed job '[cyan]{job_id}[/cyan]'")
 

@@ -80,7 +80,8 @@ class WorkflowTemplate:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> WorkflowTemplate:
-        return cls(**data)
+        # Merges once summed rates past 1.0 and stored them.
+        return cls(**{**data, "success_rate": min(1.0, data.get("success_rate", 0.0))})
 
     def __repr__(self) -> str:
         return (
@@ -375,7 +376,7 @@ class AgentWorkflowMemory:
                 target.source_session_ids.append(sid)
 
         # Weighted-average success rate
-        total = target.use_count + incoming.use_count + 1
+        total = target.use_count + incoming.use_count + 2
         target.success_rate = (
             target.success_rate * (target.use_count + 1)
             + incoming.success_rate * (incoming.use_count + 1)

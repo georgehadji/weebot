@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from abc import ABC, abstractmethod
+from weakref import WeakKeyDictionary
 
 
 class MemoryPort(ABC):
@@ -10,6 +12,15 @@ class MemoryPort(ABC):
 
     Implementations store §-delimited entries in named files.
     """
+
+    @property
+    def write_lock(self) -> asyncio.Lock:
+        """Hold it from ``read_entries`` to ``write_entries``: tool calls run side by side.
+
+        One per event loop: a contended lock belongs to the loop that first waited on it.
+        """
+        locks = self.__dict__.setdefault("_write_locks", WeakKeyDictionary())
+        return locks.setdefault(asyncio.get_running_loop(), asyncio.Lock())
 
     @abstractmethod
     async def read_entries(self, file: str) -> list[str]:

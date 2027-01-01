@@ -220,7 +220,8 @@ def _render_themed_svg(params, theme: str = "hero", extra: dict | None = None) -
     _extra = extra or {}
     title = ImageGenTool._sanitize(params.title or _extra.get("title", ""), 40) or "Image"
     subtitle = (
-        ImageGenTool._sanitize(params.subtitle or _extra.get("subtitle", ""), 60) or prompt[:60]
+        ImageGenTool._sanitize(params.subtitle or _extra.get("subtitle", ""), 60)
+        or ImageGenTool._sanitize(prompt, 60)
     )
 
     # Auto-detect theme from prompt keywords
@@ -251,9 +252,9 @@ def _render_themed_svg(params, theme: str = "hero", extra: dict | None = None) -
         cy_plus=h // 2 + 10,
         r=min(w, h) // 3,
         sub_y=h // 2 + 40,
-        bg=params.primary_color or "#1a1a2e",
-        fg=params.accent_color or "#ffffff",
-        accent=params.accent_color or "#e94560",
+        bg=ImageGenTool._sanitize(params.primary_color) or "#1a1a2e",
+        fg=ImageGenTool._sanitize(params.accent_color) or "#ffffff",
+        accent=ImageGenTool._sanitize(params.accent_color) or "#e94560",
         title=title,
         subtitle=subtitle,
     )
@@ -385,7 +386,7 @@ class ImageGenTool(BaseTool):
             secondary=ImageGenTool._sanitize(params.secondary_color, 7),
             accent_color=ImageGenTool._sanitize(params.accent_color, 7),
             icon=ImageGenTool._sanitize(params.icon, 4) or "★",
-            label=ImageGenTool._sanitize(params.label, 20) or params.title[:20],
+            label=ImageGenTool._sanitize(params.label or params.title, 20),
             title=ImageGenTool._sanitize(params.title, 50) or "Your Title Here",
             subtitle=ImageGenTool._sanitize(params.subtitle, 70) or "Your subtitle goes here",
         )
@@ -824,6 +825,7 @@ class ImageGenTool(BaseTool):
     ) -> ToolResult:
         """Generate a prompt-driven themed SVG placeholder as ultimate fallback."""
         svg_path = Path(output_path).with_suffix(".svg")
+        svg_path.parent.mkdir(parents=True, exist_ok=True)
         svg = _render_themed_svg(params)
         import asyncio
 

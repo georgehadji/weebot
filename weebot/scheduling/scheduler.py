@@ -767,6 +767,9 @@ class SchedulingManager:
                 if data is None:
                     logger.error("Cron job %s not found in %s", job_id, jobs_path)
                     return
+                if not data.get("enabled", True):  # `cron-agent disable` after this was loaded
+                    logger.info("Cron job %s is disabled, skipping", job_id)
+                    return
                 job = CronJobRecord(**{"id": job_id, **data})
                 runner = CronAgentRunner(
                     llm=container.get(LLMPort),
