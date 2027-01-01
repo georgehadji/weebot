@@ -11,7 +11,12 @@ from urllib.request import Request, urlopen
 
 from .auth_http import fetch_capability, perform_pow_and_session
 from .config import ResolvedAgentConfig, expand_credential_dir_input, resolve_agent_config_from_env
-from .constants import DEFAULT_API_URL, DEFAULT_AUTH_URL, DEFAULT_POW_SCRYPT_SALT_HEX
+from .constants import (
+    DEFAULT_API_URL,
+    DEFAULT_AUTH_URL,
+    DEFAULT_POW_SCRYPT_SALT_HEX,
+    HTTP_TIMEOUT_SECONDS,
+)
 from .credentials import (
     CredentialArtifacts,
     CredentialStore,
@@ -465,7 +470,7 @@ def fetch_jmap_well_known(api_url: str, capability_jwt: str) -> dict[str, object
         headers={"Authorization": f"Bearer {capability_jwt}"},
     )
     try:
-        with urlopen(req) as response:
+        with urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as response:
             text = response.read().decode("utf-8")
             status = int(response.getcode())
     except HTTPError as err:

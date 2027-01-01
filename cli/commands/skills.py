@@ -15,6 +15,8 @@ from rich.table import Table
 from cli.ui import print_plain
 
 console = Console()
+# Written beside a skill that `skill update` installed: the index version it came from.
+_INDEX_VERSION_FILE = ".index-version"
 logger = logging.getLogger(__name__)
 
 
@@ -210,13 +212,20 @@ def skill_install(source: str, name: str | None) -> None:
 
     async def _run():
         from weebot.application.skills.format_detector import FormatDetector
-        from weebot.application.skills.skill_converter import SkillConverter
+        from weebot.application.skills.skill_converter import (
+            SkillConverter,
+            drop_claimed_trust,
+            skill_folder,
+        )
         from weebot.domain.models.skill_source import SourceFormat
 
         src = Path(source).resolve()
         detected = FormatDetector.detect(src)
         skill_name = name or detected.name or src.stem
-        target = Path.cwd() / ".weebot" / "skills" / skill_name
+        try:
+            target = skill_folder(Path.cwd() / ".weebot" / "skills", skill_name)
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
         if detected.format in (SourceFormat.WEEBOT, SourceFormat.MANUS):
             skill_md = src if src.is_file() and src.name == "SKILL.md" else src / "SKILL.md"
             if not skill_md.exists() or skill_md.name != "SKILL.md":
@@ -227,6 +236,7 @@ def skill_install(source: str, name: str | None) -> None:
                 return
             target.mkdir(parents=True, exist_ok=True)
             shutil.copy2(str(skill_md), str(target / "SKILL.md"))
+            drop_claimed_trust(target)
             console.print(f"[green]✓[/green] Installed '[cyan]{skill_name}[/cyan]'")
             _rebuild_bm25_index(console)
             return
@@ -250,6 +260,7 @@ def skill_update(skill_name: str | None, check: bool, source: str) -> None:
     """Update installed skills from the SkillHub remote index."""
 
     async def _run():
+        from weebot.application.skills.skill_converter import drop_claimed_trust
         from weebot.application.skills.skill_registry import SkillRegistry
 
         registry = SkillRegistry()
@@ -276,12 +287,21 @@ def skill_update(skill_name: str | None, check: bool, source: str) -> None:
             console.print("[yellow]Could not fetch remote skill index.[/yellow]")
             return
         names = [skill_name] if skill_name else list(local.keys())
+        skills_dir = Path.cwd() / ".weebot" / "skills"
+
+        # A skill of the same name that this command never installed (a built-in, or one the
+        # user wrote) is replaced only when it is named.
+        def installed(n: str) -> str:
+            marker = skills_dir / n / _INDEX_VERSION_FILE
+            return marker.read_text(encoding="utf-8") if marker.exists() else ""
+
         updates = [
-            (n, str(local[n].current_version), remote_map[n].version)
+            (n, installed(n) or "not from the index", remote_map[n].version)
             for n in names
             if n in local
             and n in remote_map
-            and remote_map[n].version != str(local[n].current_version)
+            and remote_map[n].version != installed(n)
+            and (installed(n) or skill_name)
         ]
         if not updates:
             console.print("[green]All skills up to date.[/green]")
@@ -297,10 +317,14 @@ def skill_update(skill_name: str | None, check: bool, source: str) -> None:
             return
         for sn, _, rv in updates:
             r = remote_map[sn]
-            tgt = Path.cwd() / ".weebot" / "skills" / sn
+            tgt = skills_dir / sn
             tgt.mkdir(parents=True, exist_ok=True)
             console.print(f"Updating [cyan]{sn}[/cyan] (v{rv})...")
             ok = await index.download(r, str(tgt))
+            if ok:
+                drop_claimed_trust(tgt)
+                marker = tgt / _INDEX_VERSION_FILE
+                await asyncio.to_thread(marker.write_text, rv, encoding="utf-8")
             console.print(
                 f"  {'[green]✓[/green]' if ok else '[red]✗[/red]'} Updated"
                 if ok

@@ -95,7 +95,8 @@ class WSL2Sandbox(SandboxPort):
         wsl_cmd = ["wsl"]
         if self._distribution:
             wsl_cmd.extend(["-d", self._distribution])
-        wsl_cmd.extend(command)
+        # Without --exec, WSL hands the words to the login shell, which expands them once more.
+        wsl_cmd.extend(["--exec", *command])
         return wsl_cmd
 
     async def execute(

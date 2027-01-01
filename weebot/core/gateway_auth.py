@@ -32,7 +32,34 @@ class GatewayAuth:
             Path(config_path) if config_path else Path.home() / ".weebot" / "gateway_auth.json"
         )
         self._config_path.parent.mkdir(parents=True, exist_ok=True)
-        self._rules: dict[str, Any] = self._load()
+        self._rules: dict[str, Any] = {}
+        self._reload()
+
+    def _reload(self) -> None:
+        stamp = self._file_stamp()  # before the read, so a write during it is seen next time
+        self._rules = self._load()
+        # A damaged file was moved aside by _load: nothing is left to compare with.
+        self._stamp = stamp if self._config_path.exists() else None
+
+    def _file_stamp(self) -> tuple[int, int] | None:
+        try:
+            stat = self._config_path.stat()
+        except OSError:
+            return None
+        return stat.st_mtime_ns, stat.st_size
+
+    def _refresh(self) -> None:
+        """Take up rules another process saved: ``gateway allowlist`` runs beside the gateway."""
+        stamp = self._file_stamp()
+        if stamp == self._stamp:
+            return
+        if stamp is not None:
+            try:
+                self._config_path.read_bytes()
+            except OSError as exc:  # being replaced right now: not damaged, so look again later
+                logger.warning("Gateway auth config is busy, keeping the last rules: %s", exc)
+                return
+        self._reload()
 
     def _load(self) -> dict[str, Any]:
         """Load auth rules from disk, preserving a file that will not parse.
@@ -118,9 +145,11 @@ class GatewayAuth:
         write_text_atomic(
             self._config_path, json.dumps(self._rules, indent=2, default=str)
         )
+        self._stamp = self._file_stamp()
 
     def is_platform_allowed(self, platform: str) -> bool:
         """Check if a platform is enabled."""
+        self._refresh()
         return platform in self._rules.get("allowed_platforms", [])
 
     def is_chat_allowed(self, key: GatewaySessionKey) -> bool:
@@ -129,6 +158,7 @@ class GatewayAuth:
         If an explicit allowlist exists for the platform, the chat must be on it.
         If allow_all_by_default is True, all chats are allowed unless blocked.
         """
+        self._refresh()
         platform = key.platform
 
         # Check blocked users first
@@ -145,6 +175,7 @@ class GatewayAuth:
 
     def is_user_allowed(self, platform: str, user_id: str) -> bool:
         """Check if a user is allowed to interact."""
+        self._refresh()
         blocked = self._rules.get("blocked_users", {}).get(platform, [])
         if user_id in blocked:
             return False
@@ -164,6 +195,7 @@ class GatewayAuth:
         blocked admin still passes every `is_admin` gate, which is the one
         check that guards privileged commands.
         """
+        self._refresh()
         blocked = self._rules.get("blocked_users", {}).get(platform, [])
         if user_id in blocked:
             return False
@@ -172,14 +204,24 @@ class GatewayAuth:
         return user_id in admins
 
     def allow_chat(self, platform: str, chat_id: str) -> None:
-        """Add a chat to the allowlist."""
-        allowed = self._rules.setdefault("allowed_chats", {}).setdefault(platform, [])
-        if chat_id not in allowed:
-            allowed.append(chat_id)
-            self._save()
+        """Add a chat to the allowlist, and lift a block on it."""
+        self._allow("allowed_chats", platform, chat_id)
+
+    def _allow(self, kind: str, platform: str, entity_id: str) -> None:
+        self._refresh()
+        allowed = self._rules.setdefault(kind, {}).setdefault(platform, [])
+        blocked = self._rules.setdefault("blocked_users", {}).get(platform, [])
+        if entity_id in blocked:  # a block outranks the allowlist, so adding alone did nothing
+            blocked.remove(entity_id)
+        elif entity_id in allowed:
+            return
+        if entity_id not in allowed:
+            allowed.append(entity_id)
+        self._save()
 
     def block_chat(self, platform: str, chat_id: str) -> None:
         """Remove a chat from the allowlist (or add to blocklist)."""
+        self._refresh()
         allowed = self._rules.setdefault("allowed_chats", {}).get(platform, [])
         if chat_id in allowed:
             allowed.remove(chat_id)
@@ -189,14 +231,12 @@ class GatewayAuth:
         self._save()
 
     def allow_user(self, platform: str, user_id: str) -> None:
-        """Add a user to the allowlist."""
-        allowed = self._rules.setdefault("allowed_users", {}).setdefault(platform, [])
-        if user_id not in allowed:
-            allowed.append(user_id)
-            self._save()
+        """Add a user to the allowlist, and lift a block on them."""
+        self._allow("allowed_users", platform, user_id)
 
     def block_user(self, platform: str, user_id: str) -> None:
         """Block a user."""
+        self._refresh()
         allowed = self._rules.setdefault("allowed_users", {}).get(platform, [])
         if user_id in allowed:
             allowed.remove(user_id)
@@ -206,5 +246,6 @@ class GatewayAuth:
         self._save()
 
     def get_config(self) -> dict[str, Any]:
-        """Return the full auth config (for CLI display)."""
+        """Return the full auth config."""
+        self._refresh()
         return dict(self._rules)

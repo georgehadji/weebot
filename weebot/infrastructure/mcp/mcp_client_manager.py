@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import logging
 from collections.abc import Callable
 from contextlib import AsyncExitStack
+from pathlib import Path
 from typing import Any
 
 import anyio
@@ -60,6 +62,18 @@ def is_transport_error(exc: BaseException) -> bool:
     if code is None:
         code = getattr(getattr(exc, "error", None), "code", None)
     return code == _CONNECTION_CLOSED
+
+
+def _saved_oauth_token(server_name: str) -> str | None:
+    """The access token ``mcp login`` stored for *server_name*, or None."""
+    from weebot.config.settings import get_settings
+
+    path = Path(get_settings().mcp_token_dir) / f"{server_name}_token.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))["access_token"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        logger.warning("MCP server %s: no usable token from `mcp login`: %s", server_name, exc)
+        return None
 
 
 class MCPClientManager:
@@ -263,12 +277,16 @@ class MCPClientManager:
 
     @staticmethod
     def _request_headers(config: MCPServerConfig) -> dict[str, str]:
-        """The config's headers, plus ``Authorization`` for bearer auth unless one is set."""
+        """The config's headers, plus ``Authorization`` for bearer or OAuth unless one is set."""
         headers = dict(config.headers)
         auth = config.auth
         if auth.type == "bearer" and auth.token and "Authorization" not in headers:
             headers["Authorization"] = f"Bearer {auth.token}"
             logger.debug("Added Bearer auth header for MCP server %s", config.name)
+        elif auth.type == "oauth" and "Authorization" not in headers:
+            token = _saved_oauth_token(config.name)
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
         return headers
 
     async def _connect_stdio(self, config: MCPServerConfig, stack: AsyncExitStack) -> None:

@@ -26,6 +26,42 @@ CONFIG_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "skill_
 SKILLS_DIR = Path(__file__).resolve().parent.parent.parent / "skills" / "builtin"
 
 
+
+def skill_folder(root: Path, name: str) -> Path:
+    """The folder of skill *name* under *root*; ValueError unless it is a direct child.
+
+    The name can come from the skill's own manifest, which whoever wrote the skill controls.
+    """
+    # Windows drops trailing dots and spaces, so ".. " would be the parent folder.
+    if not name or name != name.rstrip(". ") or any(c in name for c in '/\\:'):
+        raise ValueError(f"Invalid skill name: {name!r}. It must be a plain folder name.")
+    return root / name
+
+
+def drop_claimed_trust(skill_dir: Path) -> None:
+    """Lower an installed skill that calls itself trusted to ``candidate``.
+
+    Trust is earned through use (H42). The files come from whoever wrote the skill, so the
+    tier they claim must not count; a lower one ("quarantined") is kept.
+    """
+    skill_md = skill_dir / "SKILL.md"
+    if skill_md.exists():
+        text = skill_md.read_text(encoding="utf-8")
+        _, head, body = text.split("---", 2)
+        front = yaml.safe_load(head)
+        meta = front.get("metadata") if isinstance(front, dict) else None
+        if isinstance(meta, dict) and meta.get("trust") == "trusted":
+            meta["trust"] = "candidate"
+            head = yaml.safe_dump(front, sort_keys=False, allow_unicode=True)
+            skill_md.write_text(f"---\n{head}---{body}", encoding="utf-8")
+    manifest_path = skill_dir / "manifest.json"
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest.get("trust") == "trusted":
+            manifest["trust"] = "candidate"
+            manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+
 class ConversionReport:
     """Result of converting a skill."""
 
@@ -202,7 +238,12 @@ class SkillConverter:
         self, source_path: Path, name: str, manifest: dict, prompt_body: str
     ) -> ConversionReport:
         """Write manifest.json + prompt.md to target directory."""
-        target_dir = self._skills_dir / name
+        try:
+            target_dir = skill_folder(self._skills_dir, name)
+        except ValueError as exc:
+            return ConversionReport(
+                success=False, source_path=str(source_path), errors=[str(exc)]
+            )
 
         if target_dir.exists():
             return ConversionReport(

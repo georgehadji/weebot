@@ -82,6 +82,21 @@ def is_protected_path(path: str | Path) -> bool:
     return bool(parts) and (".git" in parts or parts[-1] in PROTECTED_BASENAMES)
 
 
+def project_file(path: str | Path) -> Path:
+    """The resolved path of a project file a tool may send out; ValueError says why it may not.
+
+    Inside the project once links are followed, and never a protected file.
+    """
+    target = Path(path).resolve(strict=False)
+    root = _PROJECT_ROOT.resolve()
+    if not target.is_relative_to(root):
+        raise ValueError(f"Path is outside the workspace (project root): {path}")
+    inside = str(target.relative_to(root))
+    if is_protected_path(inside) or ":" in inside:  # ".env::$DATA" is ".env" on Windows
+        raise ValueError(f"Refusing to read a protected file: {path}")
+    return target
+
+
 def write_target(path: str, *, suffixes: frozenset[str] | None = None) -> str:
     """The absolute path a tool may write *path* to; ValueError says why it may not.
 

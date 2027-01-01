@@ -121,10 +121,10 @@ def improve_list() -> None:
     patches = asyncio.run(_store().list())
     table = Table(title="Self-improvement patches")
     for column in ("Id", "File", "State", "Score"):
-        table.add_column(column)
+        table.add_column(column, overflow="fold")
     for p in patches:
         state = "reverted" if p.reverted else "applied" if p.applied else "pending"
-        table.add_row(p.id[:8], p.target_file, state, f"{p.validation_score:.2f}")
+        table.add_row(p.id, p.target_file, state, f"{p.validation_score:.2f}")
     console.print(table)
 
 
