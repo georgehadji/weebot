@@ -207,8 +207,6 @@ export const api = {
         cpu_usage: number;
         memory_usage: number;
         db_size: string;
-        requests_per_minute: number;
-        avg_response_time: number;
       }>("/dashboard/metrics"),
   },
 

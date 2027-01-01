@@ -120,5 +120,3 @@ class DashboardMetricsResponse(BaseModel):
     cpu_usage: float = Field(default=0.0)
     memory_usage: float = Field(default=0.0)
     db_size: str = Field(default="0 MB")
-    requests_per_minute: int = Field(default=0)
-    avg_response_time: int = Field(default=0)

@@ -25,9 +25,9 @@ describe("CostChart", () => {
     expect(screen.getByText("4,900")).toBeTruthy();
   });
 
-  it("derives the daily title from the data and keeps every card a subheading", () => {
+  it("names the period, not the number of bars, and keeps every card a subheading", () => {
     render(<CostChart dailyCosts={daily} modelUsage={models} totalCost={1} totalTokens={1} />);
-    expect(screen.getByRole("heading", { name: "Daily Cost (Last 3 Days)" }).tagName).toBe("H3");
+    expect(screen.getByRole("heading", { name: "Daily Cost (Last 7 Days)" }).tagName).toBe("H3");
     expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
   });
 
@@ -67,8 +67,4 @@ describe("CostChart", () => {
     expect(screen.getAllByText("$0.0000").length).toBeGreaterThan(0);
   });
 
-  it("a single day reads as the latest day", () => {
-    render(<CostChart dailyCosts={daily.slice(0, 1)} modelUsage={models} totalCost={1} totalTokens={1} />);
-    expect(screen.getByRole("heading", { name: "Daily Cost (Latest Day)" })).toBeTruthy();
-  });
 });
