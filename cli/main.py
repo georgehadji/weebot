@@ -174,6 +174,24 @@ def _wrap_main() -> None:
         sys.exit(1)
 
 
+def _run_and_close(coro):
+    """Run *coro*, close the database pools and return its result.
+
+    aiosqlite worker threads are not daemon threads, so a pool left open keeps
+    the process alive after the command has printed its result.
+    """
+
+    async def _wrapper():
+        from weebot.infrastructure.persistence.connection_pool import close_all_pools
+
+        try:
+            return await coro
+        finally:
+            await close_all_pools()
+
+    return asyncio.run(_wrapper())
+
+
 @cli.command()
 @click.argument("project_id")
 @click.argument("description")
@@ -186,7 +204,7 @@ def create(project_id: str, description: str) -> None:
 def list_projects() -> None:
     """[DEPRECATED] Use 'flow' commands instead. List all projects."""
     state_repo = _get_state_repo()
-    sessions = asyncio.run(state_repo.list_sessions())
+    sessions = _run_and_close(state_repo.list_sessions())
 
     table = Table(title="Active Sessions")
     table.add_column("Session ID", style="cyan")
@@ -254,7 +272,7 @@ def delete(project_id: str) -> None:
 def export(project_id: str, output: str) -> None:
     """Export project state."""
     state_repo = _get_state_repo()
-    session = asyncio.run(state_repo.load_session(project_id))
+    session = _run_and_close(state_repo.load_session(project_id))
 
     if session:
         import json
@@ -278,7 +296,7 @@ def costs(days: int) -> None:
     from weebot.application.cqrs.handlers.active_queries import GetCostSummaryHandler
     from weebot.application.cqrs.queries import GetCostSummaryQuery
 
-    result = asyncio.run(
+    result = _run_and_close(
         GetCostSummaryHandler(_event_store()).handle(GetCostSummaryQuery(window_hours=days * 24))
     )
     if not result.success:
@@ -457,7 +475,6 @@ def doctor(json_output: bool, fix: bool, dry_run: bool, validate_catalog: bool) 
 @click.option("--json", "json_output", is_flag=True, help="Output as JSON")
 def health(json_output: bool) -> None:
     """Check health of Weebot components."""
-    import asyncio
     from weebot.infrastructure.observability import HealthCheckService, HealthStatus
 
     async def _check() -> None:
@@ -520,7 +537,7 @@ def health(json_output: bool) -> None:
             )
         )
 
-    asyncio.run(_check())
+    _run_and_close(_check())
 
 
 @cli.group()
