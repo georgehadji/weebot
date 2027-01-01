@@ -1,6 +1,8 @@
 """StrReplaceEditorTool — file view/create/str_replace/insert operations."""
 
 from __future__ import annotations
+
+import uuid
 from pathlib import Path
 from typing import Any, ClassVar
 from pydantic import PrivateAttr
@@ -19,13 +21,33 @@ from weebot.infrastructure.security.security_validators import PathValidator, Va
 # Tool-level overrides (e.g., for tests) use set_config(ToolConfig).
 
 
-def _newline_of(path: Path) -> str | None:
-    """The line ending *path* uses, so an edit keeps it; None (platform default) without one."""
-    if not path.exists():
-        return None
-    with path.open("rb") as handle:
-        first = handle.readline()
-    return "\r\n" if first.endswith(b"\r\n") else "\n" if first.endswith(b"\n") else None
+def _newline_of(path: Path) -> str:
+    """The line ending *path* uses; without one, CRLF for a batch file and LF for the rest."""
+    first = b""
+    if path.exists():
+        with path.open("rb") as handle:
+            first = handle.readline()
+    if first.endswith(b"\n"):
+        return "\r\n" if first.endswith(b"\r\n") else "\n"
+    return "\r\n" if path.suffix.lower() in {".bat", ".cmd"} else "\n"
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """The one writer of this tool: the whole new text in the file's line ending, or no change.
+
+    Not ``core.durable_state.write_text_atomic``: that one makes files private to their
+    owner, which is right for security state and wrong for a user's documents.
+    """
+    mode = path.stat().st_mode if path.exists() else None
+    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        # A CRLF the model sent would become \r\r\n when the line ending is applied.
+        temp.write_text(text.replace("\r\n", "\n"), encoding="utf-8", newline=_newline_of(path))
+        temp.replace(path)
+        if mode is not None:
+            path.chmod(mode)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 class StrReplaceEditorTool(BaseTool):
@@ -234,11 +256,8 @@ class StrReplaceEditorTool(BaseTool):
 
         if path.exists() and (stale := self._stale(path)):
             return stale
-        # Write content to a temp file, then move it atomically
-        tmp = path.with_suffix(path.suffix + ".tmp")
         try:
-            tmp.write_text(content, encoding="utf-8", newline=_newline_of(path))
-            tmp.replace(path)
+            _write_atomic(path, content)
             size = path.stat().st_size
             lines = content.count("\n") + 1
             return self._written(
@@ -320,7 +339,7 @@ class StrReplaceEditorTool(BaseTool):
 
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            _write_atomic(path, text)
         except PermissionError:
             return ToolResult(output="", error=f"Permission denied creating file: {path}")
         return self._written(path, text, ToolResult(output=f"Created {path} ({len(text)} chars)"))
@@ -342,9 +361,7 @@ class StrReplaceEditorTool(BaseTool):
 
     def _save_edit(self, path: Path, text: str, output: str) -> ToolResult:
         try:
-            temp_path = path.with_suffix(path.suffix + ".tmp")
-            temp_path.write_text(text, encoding="utf-8", newline=_newline_of(path))
-            temp_path.replace(path)  # Atomic on same filesystem
+            _write_atomic(path, text)
         except PermissionError:
             return ToolResult(output="", error=f"Permission denied writing file: {path}")
         return self._written(path, text, ToolResult(output=output))
