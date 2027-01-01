@@ -84,6 +84,7 @@ class AgentToolsMixin:
             # web UI's global socket -- a product change, not a wiring fix.
             event_bus=None,
             max_steps=SUBAGENT_MAX_STEPS,
+            plan_review=False,
             cost_meter=meter,
             skill_retriever=self._maybe_get_str("skill_retriever"),
             skill_distiller=self._maybe_get_str("skill_distiller"),

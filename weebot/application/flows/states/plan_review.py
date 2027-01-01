@@ -75,9 +75,9 @@ class PlanReviewState(FlowState):
         # AUTO execution mode promises no human pauses: present no gate, execute now.
         from weebot.application.flows.states._execution_gates import _is_auto_mode
 
-        if _is_auto_mode(context):
+        if _is_auto_mode(context) or not getattr(context, "_plan_review", True):
             _log.info(
-                "AUTO mode: plan review skipped for %d-step plan '%s'",
+                "Plan review skipped (AUTO mode or sub-agent) for %d-step plan '%s'",
                 len(plan.steps),
                 plan.title,
             )
