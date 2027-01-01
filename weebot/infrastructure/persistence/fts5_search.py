@@ -79,7 +79,12 @@ _FTS5_SEARCH = """
 SELECT session_id, event_type, summary, content, MIN(score) AS rank
 FROM (
     SELECT session_id, event_type, summary, content, rank AS score
-    FROM event_fts WHERE event_fts MATCH ? ORDER BY rank LIMIT -1
+    FROM event_fts
+    WHERE event_fts MATCH ?
+      AND (? IS NULL OR session_id IN (
+          SELECT id FROM sessions WHERE user_id = ? OR user_id IS NULL OR user_id = ''
+      ))
+    ORDER BY rank LIMIT -1
 )
 GROUP BY session_id
 ORDER BY rank
@@ -169,18 +174,23 @@ def match_score(rank: float | None) -> float:
     return round(quality / (1.0 + quality), 4)
 
 
-async def search_events(pool, query: str, limit: int = 20) -> list[dict[str, Any]]:
+async def search_events(
+    pool, query: str, limit: int = 20, user_id: str | None = None
+) -> list[dict[str, Any]]:
     """The sessions whose events match, each with its best event, best match first.
 
     Args:
         pool: SQLiteConnectionPool instance.
         query: FTS5 search query (porter-tokenized).
         limit: Max results.
+        user_id: Only this user's sessions and those without a user; None for all.
 
     Returns:
         List of {session_id, event_type, summary, content, score}.
     """
-    rows = await pool.execute_read(_FTS5_SEARCH, (_sanitize_fts_query(query), limit))
+    rows = await pool.execute_read(
+        _FTS5_SEARCH, (_sanitize_fts_query(query), user_id, user_id, limit)
+    )
     return [
         {
             "session_id": r["session_id"],

@@ -50,10 +50,27 @@ def _build_dsn(base_dsn: str, domain_db: str) -> str:
     return re.sub(r"/([^/?]+)(\?|$)", rf"/{domain_db}\2", base_dsn, count=1)
 
 
+def without_nul(value: Any) -> Any:
+    """*value* without NUL characters, which ``text`` and ``jsonb`` cannot hold."""
+    if isinstance(value, str):
+        return value.replace("\0", "")
+    if isinstance(value, dict):
+        return {without_nul(k): without_nul(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [without_nul(v) for v in value]
+    return value
+
+
+def _encode_json(value: Any) -> str:
+    """JSON for a ``jsonb`` column, which rejects ``\\u0000`` (PostgreSQL docs, 8.14.1)."""
+    text = json.dumps(value)
+    return json.dumps(without_nul(value)) if "\\u0000" in text else text
+
+
 async def _init_connection(conn: Any) -> None:
     for typename in ("json", "jsonb"):
         await conn.set_type_codec(
-            typename, encoder=json.dumps, decoder=json.loads, schema="pg_catalog"
+            typename, encoder=_encode_json, decoder=json.loads, schema="pg_catalog"
         )
 
 

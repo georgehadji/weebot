@@ -41,6 +41,7 @@ from weebot.infrastructure.persistence.fts5_search import (
     search_events,
 )
 from weebot.infrastructure.persistence._session_queries import SessionQueries
+from weebot.infrastructure.persistence._session_tables import SESSION_OWNED
 from weebot.infrastructure.persistence._memory_metadata_repo import MemoryMetadataRepo
 from weebot.infrastructure.persistence._commitment_repo import (
     DEDUP_SQL,
@@ -523,14 +524,11 @@ class SQLiteStateRepository(
 
     async def delete_session(self, session_id: str) -> None:
         await self._init_helpers()
-        # The side-constraints and corrections it recorded go with it (plan L1).
+        # What it recorded goes with it (plan L1).
         pool = await self._get_pool()
         async with pool.acquire_write() as conn:
-            for table in ("session_constraints", "correction_records"):
-                await conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
-            await conn.execute(
-                "DELETE FROM commitments WHERE source_session_id = ?", (session_id,)
-            )
+            for table, column in SESSION_OWNED:
+                await conn.execute(f"DELETE FROM {table} WHERE {column} = ?", (session_id,))
         await self._session_queries.delete(session_id)  # type: ignore[union-attr]
         # Clean up FTS5 entries
         try:
@@ -550,10 +548,12 @@ class SQLiteStateRepository(
         counts, plans = await queries.activity(list(session_ids))  # type: ignore[union-attr]
         return {sid: SessionActivity.build(counts[sid], plans[sid]) for sid in counts}
 
-    async def search_sessions(self, query: str, limit: int = 20) -> list[dict]:
+    async def search_sessions(
+        self, query: str, limit: int = 20, user_id: str | None = None
+    ) -> list[dict]:
         query = query[:500]
         pool = await self._get_pool()
-        return await search_events(pool, query, limit=limit)
+        return await search_events(pool, query, limit=limit, user_id=user_id)
 
     # ── Row mapping / helpers ──────────────────────────────────────
 

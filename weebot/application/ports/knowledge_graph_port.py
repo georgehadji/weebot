@@ -20,8 +20,8 @@ class KnowledgeGraphPort(ABC):
     async def upsert_node(self, node: KnowledgeNode) -> KnowledgeNode:
         """Insert or update a knowledge graph node.
 
-        If a node with the same label+name exists, properties are merged
-        (new values overwrite old) and the version is incremented.
+        ``KnowledgeGraphService`` merges the properties with the stored ones before it calls
+        this; a second save of a node increments its version.
 
         Args:
             node: The node to insert or update.

@@ -116,7 +116,12 @@ class PostgreSQLKnowledgeGraph(KnowledgeGraphPort):
         pool = await self._pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                """INSERT INTO kg_edges (source_id, target_id, relation, properties)
+                # one edge per pair and relation, the last one saved, as in SQLite
+                """WITH replaced AS (
+                       DELETE FROM kg_edges
+                       WHERE source_id = $1 AND target_id = $2 AND relation = $3
+                   )
+                   INSERT INTO kg_edges (source_id, target_id, relation, properties)
                    VALUES ($1, $2, $3, $4)
                    RETURNING *""",
                 edge.source_id,
