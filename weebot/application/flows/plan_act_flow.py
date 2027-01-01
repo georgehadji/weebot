@@ -6,7 +6,7 @@ import contextlib
 import logging
 import time
 from typing import Any, TYPE_CHECKING
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
 
 from weebot.domain.services.session_lessons import project_key
 from weebot.application.flows._plan_act_wiring import (
@@ -37,7 +37,7 @@ class PlanStuckError(RuntimeError):
     pass
 
 
-from weebot.domain.models.event import AgentEvent, ErrorEvent  # noqa: E402
+from weebot.domain.models.event import AgentEvent, ErrorEvent, SkillGapDetected  # noqa: E402
 from weebot.domain.models.plan import Plan  # noqa: E402
 from weebot.domain.models.session import SessionStatus  # noqa: E402
 from weebot.application.models.plan_act_flow_config import PlanActFlowConfig  # noqa: E402
@@ -178,30 +178,38 @@ class PlanActFlow(BaseFlow):
         self._log.info("Decomposition quality signals recorded: %s", "; ".join(signals))
 
     async def _on_skill_gap_detected(self, event) -> None:
-        """Handle ``SkillGapDetected`` domain events (Enhancement 5).
+        """Record this session's ``SkillGapDetected`` events in the misalignment journal.
 
-        Records the gap in the misalignment journal for cross-session
-        diagnostics.  The event bus delivers this; the callback must be
-        registered as a subscriber during flow construction.
-
-        Args:
-            event: A ``SkillGapDetected`` domain event.
+        The bus is process-wide and delivers every domain event of every session, so
+        anything else is ignored here.
         """
         if self._misalignment_journal is None:
+            return
+        if not isinstance(event, SkillGapDetected) or event.session_id != self._session.id:
             return
         from weebot.domain.models.misalignment_entry import MisalignmentEntry
 
         entry = MisalignmentEntry(
-            session_id=getattr(event, "session_id", ""),
+            session_id=event.session_id,
             symptom="skill_gap",
-            step_description=getattr(event, "step_description", ""),
-            constraint_text=f"best_score={getattr(event, 'best_score', 0):.3f} < TAU_CREATE",
+            step_description=event.step_description,
+            constraint_text=f"best_score={event.best_score:.3f} < TAU_CREATE",
             correction_text="Consider authoring a new skill for this capability",
         )
         await self._misalignment_journal.record(entry)
-        self._log.debug(
-            "Skill gap recorded for step: %s", getattr(event, "step_description", "")[:80]
-        )
+        self._log.debug("Skill gap recorded for step: %s", event.step_description[:80])
+
+    @contextlib.contextmanager
+    def _recording_skill_gaps(self) -> Iterator[None]:
+        """Listen for skill gaps while a run lasts; the bus outlives the flow."""
+        if self._event_bus is None or self._misalignment_journal is None:
+            yield
+            return
+        self._event_bus.subscribe_domain(self._on_skill_gap_detected)
+        try:
+            yield
+        finally:
+            self._event_bus.unsubscribe_domain(self._on_skill_gap_detected)
 
     @property
     def _log(self):
@@ -342,7 +350,7 @@ class PlanActFlow(BaseFlow):
         run_started = time.time()
         if self._session.status == SessionStatus.RUNNING:
             run_started = min(run_started, self._session.updated_at.timestamp())
-        with log_context(session_id=self._session.id):
+        with log_context(session_id=self._session.id), self._recording_skill_gaps():
             if self._cost_meter is not None:
                 # A resumed session starts from what it already spent.
                 await self._cost_meter.seed(self._session.id)
