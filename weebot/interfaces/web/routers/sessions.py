@@ -13,6 +13,7 @@ from weebot.domain.models.session import Session, SessionAction, SessionStatus
 from weebot.domain.services.session_title import derive_session_title
 from weebot.interfaces.web.auth import (
     current_principal,
+    ownership_enforced,
     require_mutation_identity,
     verify_session_ownership,
 )
@@ -173,21 +174,16 @@ async def search_sessions(
     from weebot.application.services.session_search_service import SessionSearchService
 
     svc = SessionSearchService(state_repo=state_repo)
-    # Matches came from every user's sessions (F58): keep the caller's only. When others took
-    # places on a full page, look again further down.
-    for cap in dict.fromkeys((limit, 100)):
-        found = await svc.search(q, limit=cap)
-        results = []
-        for r in found:
-            session = await state_repo.load_session(r.session_id)
-            try:
-                await verify_session_ownership(http_request, session.user_id if session else None)
-            except HTTPException:
-                continue
-            results.append(r)
-        if len(results) >= limit or len(found) < cap:
-            break
-    results = results[:limit]
+    user_id = await current_principal(http_request) if ownership_enforced() else None
+    results = []
+    for r in await svc.search(q, limit=limit, user_id=user_id):
+        # The query filters already; this is the second barrier (F58).
+        session = await state_repo.load_session(r.session_id)
+        try:
+            await verify_session_ownership(http_request, session.user_id if session else None)
+        except HTTPException:
+            continue
+        results.append(r)
     return {"query": q, "count": len(results), "results": [r.__dict__ for r in results]}
 
 

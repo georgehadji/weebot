@@ -39,17 +39,20 @@ class SessionSearchService:
     def __init__(self, state_repo: Any) -> None:
         self._repo = state_repo
 
-    async def search(self, query: str, limit: int = 20) -> list[SearchResult]:
+    async def search(
+        self, query: str, limit: int = 20, user_id: str | None = None
+    ) -> list[SearchResult]:
         """Search sessions and return enriched results.
 
         Args:
             query: FTS5 search query string (capped at 500 chars).
             limit: Max results to return.
+            user_id: See ``StateRepositoryPort.search_sessions``.
 
         Returns:
             List of SearchResult with goal→match→resolution bookends.
         """
-        raw_results = await self._repo.search_sessions(query, limit=limit)
+        raw_results = await self._repo.search_sessions(query, limit=limit, user_id=user_id)
         enriched: list[SearchResult] = []
 
         for row in raw_results:

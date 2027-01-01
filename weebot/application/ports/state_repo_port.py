@@ -160,12 +160,16 @@ class StateRepositoryPort(ABC):
         ...
 
     @abstractmethod
-    async def search_sessions(self, query: str, limit: int = 20) -> list[dict]:
+    async def search_sessions(
+        self, query: str, limit: int = 20, user_id: str | None = None
+    ) -> list[dict]:
         """Full-text search across all indexed sessions (M2).
 
         Args:
             query: Natural-language search query (porter-tokenized).
             limit: Maximum results.
+            user_id: Only this user's sessions and those without a user (the ownership
+                check lets both through). None searches every session.
 
         Returns:
             List of {session_id, event_type, summary, content, score}.

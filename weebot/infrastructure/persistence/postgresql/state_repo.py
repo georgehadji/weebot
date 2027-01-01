@@ -28,11 +28,12 @@ from weebot.application.ports.state_roles_port import (
     WorkflowTemplateStore,
 )
 from weebot.domain.models.session import Session, SessionStatus
+from weebot.infrastructure.persistence._session_tables import SESSION_OWNED
 from weebot.infrastructure.persistence.postgresql._role_stores import (
     ROLE_SCHEMA,
     PostgresRoleStores,
 )
-from weebot.infrastructure.persistence.postgresql.connection import get_pool
+from weebot.infrastructure.persistence.postgresql.connection import get_pool, without_nul
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -75,7 +76,7 @@ ON CONFLICT (id) DO UPDATE SET
 def _search_text(session: Session) -> str:
     """What full-text search indexes: the title and the task."""
     task = session.context.original_task if session.context else ""
-    return f"{session.title or ''} {task or ''}"
+    return without_nul(f"{session.title or ''} {task or ''}")
 
 
 class PostgreSQLStateRepository(
@@ -130,7 +131,7 @@ class PostgreSQLStateRepository(
             session.user_id,
             session.agent_id,
             session.status.value,
-            session.title,
+            without_nul(session.title),
             session.context.model_dump(mode="json"),
             _search_text(session),
             session.created_at,
@@ -298,24 +299,27 @@ class PostgreSQLStateRepository(
         return (await self._execute(sql, *args)) == "UPDATE 1"
 
     async def delete_session(self, session_id: str) -> None:
-        """Delete the session, with the side-constraints and corrections it recorded."""
+        """Delete the session, with what it recorded."""
         pool = await self._pool()
         async with pool.acquire() as conn, conn.transaction():
-            for table in ("session_constraints", "correction_records"):
-                await conn.execute(f"DELETE FROM {table} WHERE session_id = $1", session_id)
-            await conn.execute("DELETE FROM commitments WHERE source_session_id = $1", session_id)
+            for table, column in SESSION_OWNED:
+                await conn.execute(f"DELETE FROM {table} WHERE {column} = $1", session_id)
             await conn.execute("DELETE FROM sessions WHERE id = $1", session_id)
 
-    async def search_sessions(self, query: str, limit: int = 20) -> list[dict]:
+    async def search_sessions(
+        self, query: str, limit: int = 20, user_id: str | None = None
+    ) -> list[dict]:
         rows = await self._fetch(
             """SELECT id AS session_id, title AS summary,
                       ts_rank(search_vector, plainto_tsquery('english', $1)) AS score
                FROM sessions
                WHERE search_vector @@ plainto_tsquery('english', $1)
+                 AND ($3::text IS NULL OR user_id = $3 OR user_id IS NULL OR user_id = '')
                ORDER BY score DESC
                LIMIT $2""",
             query[:500],
             limit,
+            user_id,
         )
         return [
             {
