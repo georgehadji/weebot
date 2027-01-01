@@ -175,7 +175,7 @@ async def _begin(
         user_id=principal,
         agent_id=persona or "weebot-web",
         title=derive_session_title(text) or None,
-        context={"last_prompt": text, "execution_mode": mode},
+        context={"execution_mode": mode},
     )
     if existing is None and not await repo.create_session(session):
         raise HTTPException(status_code=409, detail=f"Session {session.id} already exists")

@@ -15,6 +15,8 @@ import re
 from collections.abc import Sequence
 from typing import Any, Literal
 
+from weebot.core.shell_segments import segments_with_operators
+
 CODE_WRITTEN = "code_written"
 VERIFICATION_RAN = "verification_ran"
 
@@ -44,7 +46,6 @@ _TABLE: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("mvn_test", r"mvn\s+(?:\S+\s+)*test\b"),
     )
 )
-_SEGMENTS = re.compile(r"&&|\|\||[;|\n]")
 
 
 def classify_verification_command(command: str | Sequence[str]) -> str | None:
@@ -53,19 +54,26 @@ def classify_verification_command(command: str | Sequence[str]) -> str | None:
     A chain such as ``cd app && pytest -q`` classifies by its first matching segment.
     """
     text = command if isinstance(command, str) else " ".join(command)
-    for segment in _SEGMENTS.split(text):
+    for segment, _operator in segments_with_operators(text):
         for kind, pattern in _TABLE:
-            if pattern.search(segment.strip()):
+            if pattern.search(segment):
                 return kind
     return None
 
 
 def hides_exit_code(command: str) -> bool:
     """True when a check's own result is lost: ``pytest | tail``, ``pytest || true``."""
-    plain = re.sub(r"""(['"]).*?\1""", "''", command)  # the `|` in `-k "a|b"` is no pipe
-    parts = re.split(r"(&&|\|\||[;|\n])", plain.strip().rstrip(";"))
-    checks = [i for i in range(0, len(parts), 2) if classify_verification_command(parts[i])]
-    return bool(checks) and any(sep != "&&" for sep in parts[checks[0] + 1 :: 2])
+    pairs = segments_with_operators(command)
+    first = next((i for i, (s, _) in enumerate(pairs) if classify_verification_command(s)), None)
+    if first is None:
+        return False
+    following = [segment for segment, _ in pairs[first + 1 :]] + [""]
+    for (segment, operator), after in zip(pairs[first:], following, strict=True):
+        if operator == "&" and (segment.endswith(">") or after.startswith(">")):
+            continue  # a redirect: `2>&1`, `&> log`
+        if operator not in ("&&", "") and (after or operator == "&"):
+            return True
+    return False
 
 
 def is_source_file(path: str) -> bool:

@@ -138,7 +138,7 @@ async def create_session(
 
     import uuid
 
-    context: dict[str, Any] = {"last_prompt": body.prompt, "model": body.model}
+    context: dict[str, Any] = {"model": body.model}
     if body.ponytail_mode is not None:
         context["ponytail_mode"] = body.ponytail_mode
     if body.execution_mode is not None:
@@ -153,7 +153,7 @@ async def create_session(
         agent_id=body.agent_id,
         title=derive_session_title(body.prompt) or None,
         context=context,
-    )
+    ).with_prompt(body.prompt)
 
     if not await state_repo.create_session(session):
         raise HTTPException(status_code=409, detail=f"Session {session.id} already exists")
@@ -432,7 +432,7 @@ async def run_session(
                 steering=steering,
                 execution_mode=opts.execution_mode,
             )
-            session = await task_runner.start_session(session.add_user_message(prompt), factory)
+            session = await task_runner.start_session(session.begin_turn(prompt), factory)
         except Exception:
             await tools.teardown()
             raise

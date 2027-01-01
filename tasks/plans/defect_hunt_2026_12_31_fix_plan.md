@@ -5,7 +5,7 @@ date: 2026-12-31
 
 # Defect hunt of 2026-12-31: plan to implement the fixes
 
-Progress: wave 0 (PR 211) and wave 1 (PRs 212, 213, 214) are merged. Waves 2 to 4 are open.
+Progress: wave 0 (PR 211), wave 1 (PRs 212, 213, 214) and the fixes of the later whole-project audit (PR 216) are merged. Wave 2 is in review, one pull request per section. Waves 3 and 4 are open.
 
 ## Context
 

@@ -187,8 +187,6 @@ def wire_ports(flow: Any, cfg: PlanActFlowConfig) -> None:
     flow._termination_conditions = cfg.termination_conditions or []
     flow._cost_meter = cfg.cost_meter
     flow._cost_hard_override = cfg.session_cost_hard_usd
-    # Human approvals past the hard limit, one increment each; kept across a pause and resume.
-    flow._budget_grants = int(flow._session.context.get("_budget_grants") or 0)
     flow._pending_budget_request = None  # the ToolCallApproval a paused flow waits on
     flow._step_execution_counts: dict[str, int] = {}
     flow._emit_lock = asyncio.Lock()

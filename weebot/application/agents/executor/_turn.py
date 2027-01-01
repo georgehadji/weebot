@@ -48,6 +48,8 @@ class TurnOutcome:
     # the step's loop, not to one turn.
     thought: str = ""
     stop: bool = False
+    # Why the turn stopped the step; set together with `stop`.
+    error: str | None = None
 
 
 async def next_turn(executor: ExecutorAgent, step: Step) -> TurnOutcome:
@@ -80,6 +82,7 @@ async def next_turn(executor: ExecutorAgent, step: Step) -> TurnOutcome:
                 ),
             ],
             stop=True,
+            error=str(exc),
         )
     except AllModelsTrippedError as exc:
         return TurnOutcome(
@@ -93,6 +96,7 @@ async def next_turn(executor: ExecutorAgent, step: Step) -> TurnOutcome:
                 ),
             ],
             stop=True,
+            error=str(exc),
         )
 
     content = response.content or ""
