@@ -66,18 +66,24 @@ def mcp_list() -> None:
     table.add_column("Tools", style="blue")
     table.add_column("Errors", style="red")
 
-    if stats["servers"] == 0:
+    configs = _load_server_configs()
+    if not configs:
         console.print("[yellow]No MCP servers configured.[/yellow]")
         console.print("  Use [bold]python -m cli.main mcp add <name>[/bold] to add one.")
         return
 
-    for server, tool_count in stats["per_server"].items():
-        table.add_row(server, "configured", "registered", str(tool_count), "0")
+    for server, config in configs.items():
+        tool_count = stats["per_server"].get(server)
+        status = "registered" if tool_count else "configured"
+        table.add_row(
+            server, str(config.get("transport", "stdio")), status, str(tool_count or 0), "0"
+        )
 
     console.print(table)
     console.print(
-        f"\n[dim]Total: {stats['servers']} server(s), {stats['total_tools']} tool(s)[/dim]"
+        f"\n[dim]Total: {len(configs)} server(s), {stats['total_tools']} tool(s)[/dim]"
     )
+    _warn_if_not_loaded()
 
 
 @mcp.command("add")
@@ -161,6 +167,7 @@ def mcp_add(
         console.print(f"  Command: {command} {' '.join(args)}")
     if url:
         console.print(f"  URL: {url}")
+    _warn_if_not_loaded()
 
 
 @mcp.command("remove")
@@ -279,11 +286,22 @@ def _get_config_path() -> Path:
     return Path.cwd() / ".weebot" / "mcp_servers.json"
 
 
-def _load_server_configs() -> dict:
-    """Load MCP server configurations from disk.
+def _warn_if_not_loaded() -> None:
+    """Say so when the agent will not read the file these commands write."""
+    from weebot.config.settings import get_settings
 
-    Environment variables (``${VAR}``) are expanded via
-    ``config_loader.expand_env`` so secrets are resolved from env.
+    if not get_settings().mcp_servers_config_path:
+        console.print(
+            "[yellow]Agents do not load these servers yet:[/yellow] set "
+            "MCP_SERVERS_CONFIG_PATH in .env to the path that 'mcp config-path' shows."
+        )
+
+
+def _load_server_configs() -> dict:
+    """The MCP server configurations as written in the file, ``${VAR}`` references included.
+
+    The commands save back what they load, so an expanded secret would end up in the file and
+    a file that cannot be read must stop the command: an empty result would replace it.
     """
     path = _get_config_path()
     if not path.exists():
@@ -296,13 +314,11 @@ def _load_server_configs() -> dict:
             servers = yaml.safe_load(raw) or {}
         else:
             servers = json.loads(raw) or {}
-        # Expand env vars in all string values
-        from weebot.infrastructure.mcp.config_loader import expand_env
-
-        return expand_env(servers)
     except Exception as exc:
-        logger.warning("Failed to load MCP config from %s: %s", path, exc)
-        return {}
+        raise click.ClickException(f"Cannot read the MCP config {path}: {exc}") from exc
+    if not isinstance(servers, dict):
+        raise click.ClickException(f"The MCP config {path} is not a mapping of servers")
+    return servers
 
 
 def _save_all_server_configs(configs: dict) -> None:

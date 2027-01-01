@@ -32,7 +32,7 @@ from typing import Any
 
 from weebot.config.secret_accessor import SecretAccessor
 from weebot.core.durable_state import preserve_unreadable, write_text_atomic
-from weebot.core.jmap_ops import request_sends_mail
+from weebot.core.jmap_ops import mail_recipient, request_is_egress
 from weebot.core.shell_segments import strip_escapes
 
 _log = logging.getLogger(__name__)
@@ -842,18 +842,16 @@ class EgressGuard:
                 return self._normalize_host(url), True
             return None, False
 
-        # Atomic Mail — outbound send is the JMAP submission path only.
+        # Atomic Mail — a send (the JMAP submission path), an upload or another account.
         # EmailSubmission/set is JMAP's only transmit verb; Email/set alone just
         # creates a draft, so gating on it would over-block. register/help,
         # dry runs and read presets are not egress.
         if tool_lower == "atomic_mail":
-            if not request_sends_mail(args):  # judged after $VAR substitution, as sent (R02)
+            if not request_is_egress(args):  # judged after $VAR substitution, as sent (R02)
                 return None, False
-            # $TO is the send_mail preset's recipient var. reply.json has no
-            # extractable recipient -> None -> classify() treats an unknown
-            # destination as first-time and requires approval (fails closed).
-            recipient = str((args.get("vars") or {}).get("TO", "")).strip().lower()
-            return recipient or None, True
+            # reply.json has no extractable recipient -> None -> classify() treats an
+            # unknown destination as first-time and requires approval (fails closed).
+            return mail_recipient(args), True
 
         # python_execute: code that imports a network library (W3.8, F09).
         # Recipient: the first URL host in the code, else unknown -> approval.

@@ -62,7 +62,7 @@ def analytics_query(sql: str, analytics_dir: str, json_output: bool) -> None:
         # Build a glob pattern for DuckDB
         glob_pattern = str(data_dir / "**" / "*.parquet")
         result = duckdb.sql(f"SELECT * FROM read_parquet('{glob_pattern}', hive_partitioning=true)")
-        # Run user query against the view
+        result.create_view("events")  # the name the query uses
         final = duckdb.sql(sql)
 
         if json_output:

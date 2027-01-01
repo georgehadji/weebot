@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from .constants import HTTP_TIMEOUT_SECONDS
 from .jwt_utils import decode_jwt_payload
 from .pow import solve_pow
 
@@ -153,7 +154,7 @@ def _http_post(
 
     req = Request(url, data=body_bytes, headers=req_headers, method="POST")
     try:
-        with urlopen(req) as response:
+        with urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as response:
             return (int(response.getcode()), response.read().decode("utf-8"), response.headers)
     except HTTPError as err:
         return err.code, err.read().decode("utf-8", errors="replace"), err.headers

@@ -123,11 +123,13 @@ class ProfileManager:
         Returns ``True`` if deleted, ``False`` if it did not exist.
         Refuses to delete the ``default`` profile.
         """
-        if name == _DEFAULT_PROFILE:
+        if name.casefold() == _DEFAULT_PROFILE:
             raise ValueError("Cannot delete the default profile.")
 
-        profile_path = self._root / name
-        if not profile_path.is_dir():
+        # Matched against the folder's own entries: "", "." and ".." also name directories.
+        entries = {p.name: p for p in self._root.iterdir()} if self._root.is_dir() else {}
+        profile_path = entries.get(name)
+        if profile_path is None or not profile_path.is_dir():
             return False
 
         shutil.rmtree(str(profile_path))

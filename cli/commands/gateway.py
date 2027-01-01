@@ -17,8 +17,6 @@ import click
 from rich.console import Console
 from rich.table import Table
 
-from weebot.domain.models.gateway_session import GatewaySessionKey
-
 console = Console()
 logger = logging.getLogger(__name__)
 
@@ -95,13 +93,18 @@ def sessions_list(platform: str | None, show_all: bool) -> None:
 def sessions_close(platform: str, chat_id: str) -> None:
     """Close a gateway session by platform and chat ID."""
     store = _get_session_store()
-    key = GatewaySessionKey(platform=platform, chat_type="private", chat_id=chat_id)
 
-    async def _close():
-        await store.close_session(key)
+    async def _close() -> int:
+        # A chat's key also holds its type and thread, which only the stored session knows.
+        keys = [s.key for s in await store.list(platform=platform) if s.key.chat_id == chat_id]
+        for key in keys:
+            await store.close_session(key)
+        return len(keys)
 
-    asyncio.run(_close())
-    console.print(f"[green]Closed session: {platform}:{chat_id}[/green]")
+    closed = asyncio.run(_close())
+    if not closed:
+        raise click.ClickException(f"No active session for {platform}:{chat_id}")
+    console.print(f"[green]Closed {closed} session(s): {platform}:{chat_id}[/green]")
 
 
 @gateway.group("allowlist")

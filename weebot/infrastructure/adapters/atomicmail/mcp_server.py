@@ -133,11 +133,11 @@ def _coerce_attachments(raw: object) -> list[JmapAttachmentInput] | None:
         if not isinstance(path, str) or not path:
             raise ValueError(f"attachments[{idx}].path must be a non-empty string")
         filename = item.get("filename")
-        content_type = item.get("content_type")
+        content_type = item.get("contentType") or item.get("content_type")
         if filename is not None and not isinstance(filename, str):
             raise ValueError(f"attachments[{idx}].filename must be a string")
         if content_type is not None and not isinstance(content_type, str):
-            raise ValueError(f"attachments[{idx}].content_type must be a string")
+            raise ValueError(f"attachments[{idx}].contentType must be a string")
         out.append(JmapAttachmentInput(path=path, filename=filename, contentType=content_type))
     return out
 

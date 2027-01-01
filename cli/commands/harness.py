@@ -294,6 +294,8 @@ def harness_generate(domain: str, output_dir: str, dry_run: bool) -> None:
         console.print(f"  Skills: {len(arch.skills)}")
         console.print(f"  Output: {Path(output_dir).resolve() / '.claude'}")
 
+    asyncio.run(_run())
+
 
 @harness.command("evolve")
 @click.option(

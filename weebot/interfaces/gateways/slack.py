@@ -156,7 +156,16 @@ class SlackAdapter(GatewayAdapter):
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.post(url, json=payload, headers=headers) as resp:
-                    return resp.status == 200
+                    # Slack answers 200 to a refusal too; the body says whether it was posted.
+                    answer = await resp.json(content_type=None) if resp.status == 200 else {}
+                    if not answer.get("ok"):
+                        logger.warning(
+                            "Slack refused the message (HTTP %s): %s",
+                            resp.status,
+                            answer.get("error", "no reason given"),
+                        )
+                        return False
+                    return True
         except Exception as exc:
             logger.warning("Slack send failed: %s", exc)
             return False

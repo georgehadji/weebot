@@ -9,7 +9,9 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+from pathlib import Path
 
 import click
 from rich.console import Console
@@ -20,8 +22,22 @@ from rich.table import Table
 logger = logging.getLogger(__name__)
 console = Console()
 
-# In-memory store for IdeaContracts (future: persist to DB)
-_idea_store: dict[str, dict] = {}
+
+def _ideas_path() -> Path:
+    from weebot.config.settings import WORKSPACE_ROOT
+
+    return WORKSPACE_ROOT / ".weebot" / "dream_ideas.json"  # git-ignored
+
+
+def _load_ideas() -> dict[str, dict]:
+    """Approved ideas by id. Each command is its own process, so they are kept in a file."""
+    path = _ideas_path()
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise click.ClickException(f"Cannot read the saved ideas {path}: {exc}") from exc
 
 
 @click.group()
@@ -77,8 +93,11 @@ def dream_scan(max_contracts: int) -> None:
         approved = await gate.process(contracts)
 
         # Store for later use
-        for c in approved:
-            _idea_store[c.id] = c.model_dump()
+        if approved:
+            from weebot.core.durable_state import write_text_atomic
+
+            ideas = _load_ideas() | {c.id: c.model_dump(mode="json") for c in approved}
+            write_text_atomic(_ideas_path(), json.dumps(ideas, indent=2))
 
         # Render table
         table = Table(title="Idea Contracts")
@@ -111,7 +130,8 @@ def dream_scan(max_contracts: int) -> None:
 @dream.command("list")
 def dream_list() -> None:
     """List pending IdeaContracts."""
-    if not _idea_store:
+    ideas = _load_ideas()
+    if not ideas:
         console.print("[dim]No ideas in store. Run 'dream scan' first.[/dim]")
         return
 
@@ -122,7 +142,7 @@ def dream_list() -> None:
     table.add_column("Intent", style="magenta")
     table.add_column("Main", style="blue")
 
-    for cid, data in _idea_store.items():
+    for cid, data in ideas.items():
         table.add_row(
             cid[:12],
             escape(data.get("title", "?")[:40]),
@@ -139,10 +159,12 @@ def dream_build(contract_id: str) -> None:
     """Load an approved IdeaContract and run PlanActFlow on its prompt."""
 
     async def _run() -> None:
-        data = _idea_store.get(contract_id)
-        if data is None:
-            console.print(f"[red]IdeaContract {contract_id} not found[/red]")
-            return
+        # The tables show the first 12 characters of an id, so a unique start is enough.
+        matches = [d for cid, d in _load_ideas().items() if cid.startswith(contract_id)]
+        if len(matches) != 1:
+            problem = "matches more than one idea" if matches else "not found"
+            raise click.ClickException(f"IdeaContract {contract_id} {problem}")
+        data = matches[0]
 
         from weebot.domain.models.idea_contract import IdeaContract
 

@@ -72,9 +72,11 @@ def profile_switch(name: str) -> None:
 
 @profile.command("delete")
 @click.argument("name")
-@click.confirmation_option(prompt="Delete profile '{name}'?")
-def profile_delete(name: str) -> None:
+@click.option("--yes", is_flag=True, help="Confirm the action without prompting.")
+def profile_delete(name: str, yes: bool) -> None:
     """Delete a profile and its directory."""
+    if not yes:
+        click.confirm(f"Delete profile '{name}'?", abort=True)
     from weebot.application.services.profile_manager import ProfileManager
 
     mgr = ProfileManager()

@@ -86,8 +86,13 @@ The bundled presets (shipped under `vendor/shared/presets/`):
 | `send_mail_blob_attachment` | Send an email with a pre-uploaded blob attachment |
 
 For anything not covered by a preset (reading a specific message body, searching,
-filtering), pass an inline JMAP method-call array via `ops`.  Relative `ops_file`
-paths resolve from the credentials directory first, then the bundled presets.
+filtering), pass an inline JMAP method-call array via `ops`.  A bundled
+preset name always means the bundled preset; any other relative `ops_file` path resolves from
+the credentials directory.
+
+Attachments must be files inside the project, and never a protected file such as `.env`. A
+call that sends, uploads an attachment or names its own `credentials_dir` asks for approval,
+unless a bundled send preset mails a `TO` address that was approved before.
 
 ---
 

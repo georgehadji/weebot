@@ -14,12 +14,14 @@ from collections.abc import Callable, Mapping, Sequence
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from .constants import HTTP_TIMEOUT_SECONDS
 from .credentials import CredentialStore
 from .credentials import try_read_credentials
 from .session import AgentSession, JMAP_BLOB_URN, create_agent_session, inbox_id_to_mailbox_email
 from .shared_assets import shared_dir, try_read_shared_json
 # One placeholder syntax and one substitution, shared with the egress check (R02).
-from weebot.core.jmap_ops import VAR_PATTERN as _VAR_PATTERN, fill_vars
+from weebot.core.jmap_ops import VAR_PATTERN as _VAR_PATTERN, fill_vars, preset_name
+from weebot.core.output_path import project_file
 
 DEFAULT_JMAP_USING = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"]
 BUNDLED_OPS_PRESET_NAMES = [
@@ -95,11 +97,17 @@ def _resolve_ops_file_path(credential_dir: str, ops_file: str) -> Path:
 
 def _read_ops_file(credential_dir: str, ops_file: str) -> str:
     resolved = _resolve_ops_file_path(credential_dir, ops_file)
-    try:
-        return resolved.read_text(encoding="utf-8")
-    except OSError:
-        if Path(ops_file).expanduser().is_absolute():
-            raise
+    # A bundled name means the bundled text: the egress check trusts these names, so a file
+    # of the same name in the credentials folder must not stand in for one.
+    bundled = preset_name(ops_file)
+    if bundled is not None:
+        ops_file = bundled
+    else:
+        try:
+            return resolved.read_text(encoding="utf-8")
+        except OSError:
+            if Path(ops_file).expanduser().is_absolute():
+                raise
 
     manifest = try_read_shared_json("manifest.json")
     presets_dir = "presets"
@@ -228,7 +236,7 @@ def _post_binary_blob_upload(
         headers={"Authorization": f"Bearer {capability_jwt}", "Content-Type": content_type},
     )
     try:
-        with urlopen(req) as response:
+        with urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as response:
             text = response.read().decode("utf-8")
             status = int(response.getcode())
     except HTTPError as err:
@@ -309,7 +317,7 @@ def _build_vars_from_attachment_files(
 
     prepared: list[tuple[bytes, str, str]] = []
     for item in normalized:
-        abs_path = _attachment_absolute_path(path_base, item.path)
+        abs_path = project_file(_attachment_absolute_path(path_base, item.path))
         try:
             content = abs_path.read_bytes()
         except OSError as err:
@@ -485,7 +493,7 @@ def _post_jmap(
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {capability_jwt}"},
     )
     try:
-        with urlopen(req) as response:
+        with urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as response:
             text = response.read().decode("utf-8")
             status = int(response.getcode())
             return JmapRequestResult(ok=200 <= status < 300, status=status, bodyText=text)

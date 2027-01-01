@@ -24,6 +24,10 @@ DEFAULT_POW_SCRYPT_SALT_HEX = _SHARED.get(
 DEFAULT_AUTH_URL = _SHARED.get("DEFAULT_AUTH_URL", _DEFAULTS["DEFAULT_AUTH_URL"])
 DEFAULT_API_URL = _SHARED.get("DEFAULT_API_URL", _DEFAULTS["DEFAULT_API_URL"])
 
+# Seconds one request may wait on a silent server. Above the tool's own limit (60 s), which is
+# the one that reports a send as "outcome unknown"; this one only ends the abandoned thread.
+HTTP_TIMEOUT_SECONDS = 90
+
 ONE_SEC_MS = int(_SHARED.get("ONE_SEC_MS", _DEFAULTS["ONE_SEC_MS"]))
 ONE_MIN_MS = int(_SHARED.get("ONE_MIN_MS", _DEFAULTS["ONE_MIN_MS"]))
 ONE_HOUR_MS = int(_SHARED.get("ONE_HOUR_MS", _DEFAULTS["ONE_HOUR_MS"]))
