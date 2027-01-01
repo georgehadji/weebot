@@ -590,15 +590,41 @@ class WeebotSettings(BaseSettings):
         """Raise error if no API keys configured."""
         if not self.available_providers():
             env_names = ", ".join(field.upper() for field in _PROVIDER_KEYS.values())
+            stand_ins = ", ".join(self.placeholder_keys())
             raise ValueError(
                 "❌ weebot requires at least one AI API key.\n"
-                f"   Set one of: {env_names}\n"
+                + (f"   Placeholder text instead of a key: {stand_ins}\n" if stand_ins else "")
+                + f"   Set one of: {env_names}\n"
                 "   in .env file or as environment variables."
             )
 
     def available_providers(self) -> list[str]:
-        """List available AI providers."""
-        return [name for name, field in _PROVIDER_KEYS.items() if getattr(self, field)]
+        """List the AI providers that have a key. The key itself is not tested."""
+        return [
+            name
+            for name, field in _PROVIDER_KEYS.items()
+            if getattr(self, field) and not is_placeholder_key(getattr(self, field))
+        ]
+
+    def placeholder_keys(self) -> list[str]:
+        """Variable names of the provider keys that hold stand-in text, such as REDACTED."""
+        return [
+            field.upper()
+            for field in _PROVIDER_KEYS.values()
+            if is_placeholder_key(getattr(self, field))
+        ]
+
+
+_PLACEHOLDER_WORDS = frozenset({"redacted", "placeholder", "changeme", "change-me", "todo", "none"})
+
+
+def is_placeholder_key(value: str | None) -> bool:
+    """True when *value* is text that stands in for a key, such as ``REDACTED`` or ``<your-key>``.
+
+    An exact list on purpose: a real key must never be taken for a placeholder.
+    """
+    text = (value or "").strip().strip("<>[]*").lower().replace("_", "-")
+    return text in _PLACEHOLDER_WORDS or text.startswith(("your-", "sk-your-"))
 
 
 # Provider name -> WeebotSettings key field. One table for the key check and
