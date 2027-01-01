@@ -10,6 +10,8 @@ vi.mock("@/hooks/useSessionEvents", () => ({
   },
 }));
 
+vi.mock("@/lib/api", () => ({ api: { sessions: { events: () => Promise.resolve([]) } } }));
+
 import { ToolsTab } from "./ToolsTab";
 
 function tool(id: string, status: "calling" | "called", extra: Partial<ToolEvent> = {}): AgentEvent {
@@ -27,9 +29,9 @@ function tool(id: string, status: "calling" | "called", extra: Partial<ToolEvent
 }
 
 describe("ToolsTab", () => {
-  it("says so when there are no calls", () => {
+  it("says so when there are no calls", async () => {
     render(<ToolsTab sessionId="s" />);
-    expect(screen.getByText("No tool calls yet.")).toBeTruthy();
+    expect(await screen.findByText("No tool calls yet.")).toBeTruthy();
   });
 
   it("lists calls as a list, newest first", () => {
@@ -69,9 +71,9 @@ describe("ToolsTab", () => {
     expect(container.querySelector("[aria-live], [role=status], [role=alert]")).toBeNull();
   });
 
-  it("ignores events that are not tool events", () => {
+  it("ignores events that are not tool events", async () => {
     render(<ToolsTab sessionId="s" />);
     act(() => emit({ id: "e", timestamp: "t", type: "done" } as unknown as AgentEvent));
-    expect(screen.getByText("No tool calls yet.")).toBeTruthy();
+    expect(await screen.findByText("No tool calls yet.")).toBeTruthy();
   });
 });
