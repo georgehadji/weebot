@@ -20,6 +20,8 @@ import click
 from rich.console import Console
 from rich.panel import Panel
 
+from cli.ui import print_plain
+
 console = Console()
 logger = logging.getLogger(__name__)
 
@@ -151,7 +153,7 @@ def cmd_ponytail_review(staged: bool) -> None:
     llm = _get_llm()
     try:
         response = llm.complete(prompt)
-        console.print(response)
+        print_plain(response)
     except Exception as exc:
         logger.exception("ponytail-review LLM call failed")
         raise click.ClickException(f"LLM review failed: {exc}") from exc
@@ -195,7 +197,7 @@ def cmd_ponytail_audit(path: str, max_files: int) -> None:
     llm = _get_llm()
     try:
         response = llm.complete(prompt)
-        console.print(response)
+        print_plain(response)
     except Exception as exc:
         logger.exception("ponytail-audit LLM call failed")
         raise click.ClickException(f"LLM audit failed: {exc}") from exc
@@ -206,7 +208,7 @@ def cmd_ponytail_help() -> None:
     """Show the Ponytail quick-reference card."""
     try:
         text = _load_skill("ponytail-help")
-        console.print(text)
+        print_plain(text)
     except click.ClickException:
         console.print(
             "[yellow]ponytail-help skill not found.[/yellow] " "Builtin skills may not be loaded."

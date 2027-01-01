@@ -13,6 +13,7 @@ import logging
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 
@@ -94,7 +95,7 @@ def dream_scan(max_contracts: int) -> None:
                 else f"[dim]{c.intent_verdict or c.main_verdict or 'pending'}[/dim]"
             )
             table.add_row(
-                c.id[:12], c.title[:40], f"{c.heat_score:.2f}", c.estimated_effort, status
+                c.id[:12], escape(c.title[:40]), f"{c.heat_score:.2f}", c.estimated_effort, status
             )
         console.print(table)
 
@@ -124,7 +125,7 @@ def dream_list() -> None:
     for cid, data in _idea_store.items():
         table.add_row(
             cid[:12],
-            data.get("title", "?")[:40],
+            escape(data.get("title", "?")[:40]),
             f"{data.get('heat_score', 0):.2f}",
             data.get("intent_verdict", "—"),
             data.get("main_verdict", "—"),
@@ -177,8 +178,8 @@ def dream_build(contract_id: str) -> None:
         )
         subscriber = CLIEventSubscriber(use_rich=True)
 
-        console.print(f"[bold]Building idea: {contract.title}[/bold]")
-        console.print(f"  Prompt: {contract.prompt[:100]}...")
+        console.print(f"[bold]Building idea: {escape(contract.title)}[/bold]")
+        console.print(f"  Prompt: {escape(contract.prompt[:100])}...")
         console.print()
 
         async for event in runner.run_prompt(contract.prompt, session_id=session.id):
