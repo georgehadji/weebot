@@ -744,6 +744,7 @@ class Container(
                 state_repo=self._maybe_get(StateRepositoryPort),
                 skill_prompt=None,
                 max_steps=spec.max_tool_calls,
+                plan_review=False,
                 # A child's calls count toward its parent; the factory links the two.
                 cost_meter=self._maybe_get(SESSION_COST_METER),
             )
