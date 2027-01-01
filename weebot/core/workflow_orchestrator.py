@@ -259,7 +259,11 @@ class WorkflowOrchestrator:
                     await asyncio.sleep(0.01)
 
         except asyncio.CancelledError:
-            # Handle orchestration cancellation
+            # Cancelling this coroutine does not cancel the tasks it created, so without
+            # this every child flow kept calling models and tools after the stop.
+            for task in running_tasks:
+                task.cancel()
+            await asyncio.gather(*running_tasks, return_exceptions=True)
             for tid, status in task_status.items():
                 if status == TaskStatus.RUNNING:
                     task_status[tid] = TaskStatus.CANCELLED
