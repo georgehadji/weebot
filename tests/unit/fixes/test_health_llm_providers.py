@@ -21,6 +21,9 @@ class _Settings:
     def available_providers(self):
         return list(self._providers)
 
+    def placeholder_keys(self):
+        return []
+
 
 @pytest.mark.asyncio
 async def test_every_settings_provider_is_checked(monkeypatch):
