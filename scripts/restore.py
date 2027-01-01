@@ -18,10 +18,17 @@ Safety:
 from __future__ import annotations
 
 import argparse
+import os
 import sqlite3
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+_SIDECARS = ("-wal", "-shm")
+
+
+class RestoreError(Exception):
+    """The restore failed and the destination still holds its old data."""
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -80,7 +87,7 @@ def _pre_restore_path(dest_path: Path) -> Path:
     The common case keeps the documented name; only a collision diverges.
     """
     base = dest_path.with_suffix(dest_path.suffix + ".pre-restore-bak")
-    if not base.exists():
+    if not any(path.exists() for path in (base, *(_sidecar(base, sfx) for sfx in _SIDECARS))):
         return base
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -92,36 +99,76 @@ def _pre_restore_path(dest_path: Path) -> Path:
     return candidate
 
 
+def _sidecar(path: Path, suffix: str) -> Path:
+    """The ``-wal`` or ``-shm`` file SQLite keeps beside *path*."""
+    return path.with_name(path.name + suffix)
+
+
+def _copy_to_temp(backup_path: Path, dest_path: Path) -> Path:
+    """Copy *backup_path* into a checked temporary file beside *dest_path*.
+
+    The SQLite backup API also reads rows that are still in the source's own
+    ``-wal``, which a plain file copy leaves behind.
+    """
+    tmp = dest_path.with_name(f"{dest_path.name}.restore-{os.getpid()}.tmp")
+    tmp.unlink(missing_ok=True)
+    try:
+        source = sqlite3.connect(str(backup_path))
+        try:
+            target = sqlite3.connect(str(tmp))
+            try:
+                source.backup(target)
+            finally:
+                target.close()
+        finally:
+            source.close()
+        if not verify_backup(tmp):
+            raise RestoreError(f"The copy of {backup_path} failed its integrity check")
+    except (sqlite3.DatabaseError, RestoreError) as exc:
+        for path in (tmp, *(_sidecar(tmp, suffix) for suffix in _SIDECARS)):
+            path.unlink(missing_ok=True)
+        if isinstance(exc, RestoreError):
+            raise
+        raise RestoreError(f"Could not copy {backup_path}: {exc}") from exc
+    return tmp
+
+
 def restore(backup_path: Path, dest_path: Path) -> Path | None:
     """Restore *backup_path* to *dest_path*, creating a .pre-restore-bak first.
 
+    The new file is written and checked before the old one is touched, so a
+    failed restore leaves the old database as it was and raises RestoreError.
+
+    The old database moves together with its ``-wal`` and ``-shm``. After a
+    crash the ``-wal`` holds the newest rows. Left in place it was replayed onto
+    the restored file, which then held the old data again, while the
+    .pre-restore-bak had lost those rows.
+
     Returns the path to the backup of the old destination.
     """
-    # Backup the current destination if it exists
-    pre_bak = None
-    if dest_path.exists():
-        pre_bak = _pre_restore_path(dest_path)
-        dest_path.rename(pre_bak)
-        print(f"Existing database backed up to: {pre_bak}")
-
-    # Copy the backup to the destination
-    import shutil
-    shutil.copy2(str(backup_path), str(dest_path))
-    print(f"Restored: {backup_path} -> {dest_path}")
-
-    # Verify the restored copy
-    conn = sqlite3.connect(str(dest_path))
+    tmp = _copy_to_temp(backup_path, dest_path)
+    had_dest = dest_path.exists()
+    pre_bak = _pre_restore_path(dest_path)
+    moved: list[tuple[Path, Path]] = []
     try:
-        cursor = conn.execute("PRAGMA integrity_check;")
-        result = cursor.fetchone()
-        if result and result[0] == "ok":
-            print("Restored database integrity check: PASSED")
-        else:
-            print(f"Restored database integrity check: FAILED -- {result}")
-    finally:
-        conn.close()
+        for old, new in [
+            (dest_path, pre_bak),
+            *((_sidecar(dest_path, sfx), _sidecar(pre_bak, sfx)) for sfx in _SIDECARS),
+        ]:
+            if old.exists():
+                old.rename(new)
+                moved.append((old, new))
+        tmp.rename(dest_path)
+    except OSError as exc:
+        for old, new in reversed(moved):
+            new.rename(old)
+        tmp.unlink(missing_ok=True)
+        raise RestoreError(f"Could not replace {dest_path}: {exc}") from exc
 
-    return pre_bak
+    if had_dest:
+        print(f"Existing database backed up to: {pre_bak}")
+    print(f"Restored: {backup_path} -> {dest_path}")
+    return pre_bak if had_dest else None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -158,7 +205,11 @@ def main(argv: list[str] | None = None) -> int:
             print("Restore cancelled.")
             return 0
 
-    restore(backup_path, dest_path)
+    try:
+        restore(backup_path, dest_path)
+    except RestoreError as exc:
+        print(f"ERROR: {exc}. The existing database was not changed.", file=sys.stderr)
+        return 3
     print("Restore completed successfully.")
     return 0
 

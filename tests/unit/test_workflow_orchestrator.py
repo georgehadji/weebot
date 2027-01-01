@@ -437,3 +437,30 @@ class TestWorkflowOrchestratorTool:
         assert result.data["total_tasks"] == 2
         assert len(result.data["completed"]) == 2
         assert mock_flow_factory.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_cancelling_the_execution_stops_its_running_tasks():
+    """Stopping a session cancels the coroutine, not the orchestrator's own flag."""
+    started, stopped = [], []
+    both_running = asyncio.Event()
+
+    async def handler(task_id, _config, _context):
+        started.append(task_id)
+        if len(started) == 2:
+            both_running.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)  # a child may need the loop to clean up
+            stopped.append(task_id)
+
+    orch = WorkflowOrchestrator(task_handler=handler)
+    run = asyncio.create_task(orch.execute({"a": {"deps": []}, "b": {"deps": []}}))
+    await asyncio.wait_for(both_running.wait(), timeout=5)
+
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+
+    assert sorted(stopped) == ["a", "b"]
