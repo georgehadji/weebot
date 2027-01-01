@@ -119,11 +119,14 @@ def _sender_authenticated(parsed, sender: str, trusted_ids: frozenset[str]) -> b
 
 
 def _decode_text(part: email.message.Message, payload: bytes) -> str:
-    """*payload* in the charset the part names; UTF-8 when it names none or an unknown one."""
+    """*payload* in the charset the part names; UTF-8 when it names none or an unknown one.
+
+    Bytes that do not fit show as U+FFFD, so a reader sees that the text is damaged.
+    """
     try:
-        return payload.decode(part.get_content_charset() or "utf-8", errors="ignore")
+        return payload.decode(part.get_content_charset() or "utf-8", errors="replace")
     except LookupError:
-        return payload.decode("utf-8", errors="ignore")
+        return payload.decode("utf-8", errors="replace")
 
 
 class EmailAdapter(GatewayAdapter):
