@@ -13,6 +13,7 @@ import sys
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -110,7 +111,7 @@ def _output_summary(command: str, risk: RiskLevel, checks: list, guard_instance:
     # Truncate command for display
     display_cmd = command if len(command) <= 70 else command[:67] + "..."
 
-    console.print(f"[{color}][{emoji} {risk_val.upper()}][/{color}]  {display_cmd}")
+    console.print(f"[{color}][{emoji} {risk_val.upper()}][/{color}]  {escape(display_cmd)}")
 
     if risk_val == "safe":
         description = guard_instance.get_risk_description(risk)
@@ -123,7 +124,7 @@ def _output_summary(command: str, risk: RiskLevel, checks: list, guard_instance:
         check_color = RISK_COLORS.get(check.risk_level.value, "white")
         console.print(
             f"  [{check_color}]{i}. [{check_emoji}][/{check_color}] "
-            f"[{check_color}]{check.description}[/{check_color}]"
+            f"[{check_color}]{escape(check.description)}[/{check_color}]"
         )
         console.print(f"     [dim]Suggestion:[/dim] {check.suggestion}")
 
@@ -164,9 +165,9 @@ def _output_verbose(command: str, risk: RiskLevel, checks: list) -> None:
             table.add_row(
                 str(i),
                 f"[{check_color}]{check_emoji} {check.risk_level.value.upper()}[/{check_color}]",
-                check.pattern[:28] + ("..." if len(check.pattern) > 28 else ""),
-                check.description,
-                check.suggestion,
+                escape(check.pattern[:28] + ("..." if len(check.pattern) > 28 else "")),
+                escape(check.description),
+                escape(check.suggestion),
             )
 
     console.print(table)

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 console = Console()
@@ -125,7 +126,7 @@ def agents_validate_output(persona_id: str, output_file: str) -> None:
     else:
         console.print("[yellow]Missing sections:[/yellow]")
         for item in missing:
-            console.print(f"- {item}")
+            console.print(f"- {escape(item)}")
 
 
 @agents.command("sync-claude")

@@ -9,7 +9,10 @@ from pathlib import Path
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
+
+from cli.ui import print_plain
 
 console = Console()
 logger = logging.getLogger(__name__)
@@ -99,7 +102,8 @@ def skill_convert_all(dry_run: bool) -> None:
                         converted += 1
                         console.print(f"  [green]✓ {entry.name}[/green]")
                     else:
-                        console.print(f"  [red]✗ {entry.name}: {report.errors[0]}[/red]")
+                        failure = escape(f"{entry.name}: {report.errors[0]}")
+                        console.print(f"  [red]✗ {failure}[/red]")
         if found == 0:
             console.print("[yellow]No external skills found[/yellow]")
         else:
@@ -161,14 +165,14 @@ def skill_compare(skill_name, prompts, expected) -> None:
     table.add_column("Delta", justify="right")
     for prompt, r in zip(prompts, report.results, strict=False):
         scores = (f"{r.score_with:.2f}", f"{r.score_without:.2f}", f"{r.delta:+.2f}")
-        table.add_row(prompt[:50], *scores)
+        table.add_row(escape(prompt[:50]), *scores)
     console.print(table)
     console.print(
         f"Average delta {report.avg_delta:+.2f} over {report.total} prompt(s); "
         f"{report.pass_count} not worse with the skill."
     )
     for error in report.errors:
-        console.print(f"[red]{error}[/red]")
+        console.print(f"[red]{escape(error)}[/red]")
 
 
 @skill.command("list")
@@ -190,7 +194,9 @@ def skill_list(active_only: bool) -> None:
         table.add_column("Description")
         table.add_column("Source", style="dim")
         for sk in sorted(skills, key=lambda s: s.name):
-            table.add_row(sk.name, sk.description[:80], sk.source_path or "—")
+            table.add_row(
+                escape(sk.name), escape(sk.description[:80]), escape(str(sk.source_path or "—"))
+            )
         console.print(table)
 
     asyncio.run(_run())
@@ -229,7 +235,7 @@ def skill_install(source: str, name: str | None) -> None:
             if report.success:
                 console.print(f"[green]✓[/green] Installed '[cyan]{skill_name}[/cyan]'")
             else:
-                console.print(f"[red]✗[/red] Conversion failed: {report.errors[0]}")
+                console.print(f"[red]✗[/red] Conversion failed: {escape(report.errors[0])}")
             return
         console.print(f"[red]✗[/red] Cannot determine format of {source}")
 
@@ -360,7 +366,7 @@ def _display_scan_result(source: Path, result: dict, json_output: bool) -> None:
     if json_output:
         import json as _json
 
-        console.print(_json.dumps({"source": str(source), **result}, indent=2))
+        print_plain(_json.dumps({"source": str(source), **result}, indent=2))
         return
 
     risk_tier = result["risk_tier"]
@@ -392,8 +398,8 @@ def _display_scan_result(source: Path, result: dict, json_output: bool) -> None:
             t.add_row(
                 f.get("pattern_id", "?"),
                 f"[{sev_color}]{f.get('severity', '?')}[/{sev_color}]",
-                f.get("description", ""),
-                f.get("location", ""),
+                escape(f.get("description", "")),
+                escape(str(f.get("location", ""))),
             )
         console.print(t)
 
@@ -433,7 +439,7 @@ def skill_test(skill_name: str | None, num_should: int, num_should_not: int, ver
                     expected = "TRIGGER" if r.expected_trigger else "NO TRIGGER"
                     actual = "TRIGGER" if r.actual_triggered else "NO TRIGGER"
                     t.add_row(
-                        r.query[:60],
+                        escape(r.query[:60]),
                         expected,
                         actual,
                         "[green]✓[/green]" if r.passed else "[red]✗[/red]",

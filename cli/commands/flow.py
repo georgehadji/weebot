@@ -8,6 +8,7 @@ import uuid
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from weebot.application.di import Container
@@ -306,7 +307,7 @@ def flow_list(user_id: str | None) -> None:
         table.add_column("Status", style="magenta")
         table.add_column("Title", style="green")
         for s in sessions:
-            table.add_row(s.id, s.status.value, s.title or "—")
+            table.add_row(s.id, s.status.value, escape(s.title or "—"))
         console.print(table)
 
     _run_async(_run)
@@ -438,7 +439,7 @@ def flow_rewind(session_id: str, turns: int, files: bool) -> None:
             raise click.ClickException(str(exc)) from None
         console.print(
             f"[green]Dropped {result.dropped} event(s); {result.files_changed} file(s) "
-            f"restored.[/green]\nThe dropped message was: {result.dropped_text}"
+            f"restored.[/green]\nThe dropped message was: {escape(result.dropped_text)}"
         )
 
     _run_async(_run)
@@ -598,9 +599,9 @@ def cmd_flow_search(query: str, limit: int) -> None:
         for r in results:
             table.add_row(
                 r.session_id[:12] + "...",
-                r.goal[:60],
-                r.resolution[:60],
-                r.match_summary[:60],
+                escape(r.goal[:60]),
+                escape(r.resolution[:60]),
+                escape(r.match_summary[:60]),
                 f"{r.score:.3f}",
             )
         console.print(table)
@@ -634,15 +635,15 @@ def cmd_flow_decisions(session_id: str) -> None:
             door = "🔴 One-way door" if d.reversibility == "one-way" else "🟢 Two-way door"
             console.print(
                 Panel.fit(
-                    f"[bold]Decision:[/bold] {d.title}\n"
+                    f"[bold]Decision:[/bold] {escape(d.title)}\n"
                     f"[bold]Date:[/bold] {stamp}\n"
-                    f"[bold]Problem:[/bold] {d.problem[:200]}\n"
-                    f"[bold]Why now:[/bold] {d.why_now[:200]}\n"
-                    f"[bold]Choice:[/bold] {d.choice[:200]}\n"
+                    f"[bold]Problem:[/bold] {escape(d.problem[:200])}\n"
+                    f"[bold]Why now:[/bold] {escape(d.why_now[:200])}\n"
+                    f"[bold]Choice:[/bold] {escape(d.choice[:200])}\n"
                     f"[bold]Reversibility:[/bold] {door}\n"
-                    f"[bold]Success metric:[/bold] {d.success_metric[:200]}\n"
+                    f"[bold]Success metric:[/bold] {escape(d.success_metric[:200])}\n"
                     + (
-                        f"[bold]Revisit trigger:[/bold] {d.revisit_trigger[:200]}\n"
+                        f"[bold]Revisit trigger:[/bold] {escape(d.revisit_trigger[:200])}\n"
                         if d.revisit_trigger
                         else ""
                     )

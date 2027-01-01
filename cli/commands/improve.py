@@ -16,6 +16,8 @@ import click
 from rich.console import Console
 from rich.table import Table
 
+from cli.ui import print_plain
+
 console = Console()
 
 
@@ -130,8 +132,7 @@ def improve_list() -> None:
 @click.argument("patch_id")
 def improve_show(patch_id: str) -> None:
     """Print a patch's diff."""
-    # Not console.print: it reads `[x]` in the code as markup and drops it.
-    click.echo(asyncio.run(_load(patch_id)).diff or "(no diff)")
+    print_plain(asyncio.run(_load(patch_id)).diff or "(no diff)")
 
 
 @improve.command("apply")

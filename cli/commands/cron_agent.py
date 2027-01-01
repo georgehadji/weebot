@@ -18,6 +18,7 @@ from pathlib import Path
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from rich.panel import Panel
 
@@ -41,9 +42,9 @@ def add_and_report(job: CronJobRecord) -> None:
     cron_agent_store.add_job(job, on_damaged=_report_damaged)
     prompt, delivery = job.prompt, job.deliver_to
     console.print(f"[green]Created cron job: {job.id}[/green]")
-    console.print(f"  Name:     {job.name}")
+    console.print(f"  Name:     {escape(job.name)}")
     console.print(f"  Schedule: {job.schedule}")
-    console.print(f"  Prompt:   {prompt[:80]}{'...' if len(prompt) > 80 else ''}")
+    console.print(f"  Prompt:   {escape(prompt[:80])}{'...' if len(prompt) > 80 else ''}")
     if job.attached_skills:
         console.print(f"  Skills:   {', '.join(job.attached_skills)}")
     console.print(
@@ -160,7 +161,7 @@ def cron_list() -> None:
             last_run = last_run[:16]
         table.add_row(
             jid[:12],
-            data.get("name", ""),
+            escape(data.get("name", "")),
             data.get("schedule", ""),
             enabled,
             str(data.get("run_count", 0)),
@@ -267,7 +268,7 @@ def cron_run(job_id: str) -> None:
 
     result = asyncio.run(runner.run(job))
 
-    console.print(Panel(result, title=f"Job Result: {job.name}", style="green"))
+    console.print(Panel(escape(result), title=f"Job Result: {escape(job.name)}", style="green"))
 
     cron_agent_store.record_run(job_id, result)
 
