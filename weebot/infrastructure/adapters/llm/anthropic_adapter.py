@@ -10,42 +10,7 @@ from anthropic import AsyncAnthropic
 
 from weebot.application.ports.llm_port import LLMPort, LLMResponse
 from weebot.config.model_refs import MODEL_FACTORY_ANTHROPIC
-from weebot.infrastructure.adapters.llm._multimodal import convert_messages
-
-
-def _as_blocks(content: Any) -> list[dict[str, Any]]:
-    if isinstance(content, list):
-        return [
-            dict(b) if isinstance(b, dict) else {"type": "text", "text": str(b)} for b in content
-        ]
-    return [{"type": "text", "text": str(content or "")}]
-
-
-def _tool_input(arguments: Any) -> dict[str, Any]:
-    try:
-        parsed = json.loads(arguments or "{}") if isinstance(arguments, str) else arguments
-    except ValueError:
-        parsed = None  # the call was already answered with an error; the API needs an object
-    return parsed if isinstance(parsed, dict) else {}
-
-
-def _convert_tool_turns(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """OpenAI tool calls and ``role: tool`` answers as ``tool_use`` and ``tool_result`` blocks."""
-    out: list[dict[str, Any]] = []
-    for msg in messages:
-        kept = {k: v for k, v in msg.items() if k in ("role", "content", "cache_control")}
-        if msg.get("role") == "tool":
-            result = {"type": "tool_result", "tool_use_id": msg.get("tool_call_id", "")}
-            kept |= {"role": "user", "content": [{**result, "content": msg.get("content") or ""}]}
-        elif msg.get("tool_calls"):
-            blocks = _as_blocks(msg["content"]) if msg.get("content") else []
-            for call in msg["tool_calls"]:
-                func = call["function"]
-                use = {"type": "tool_use", "id": call["id"], "name": func["name"]}
-                blocks.append({**use, "input": _tool_input(func.get("arguments"))})
-            kept["content"] = blocks
-        out.append(kept)
-    return out
+from weebot.infrastructure.adapters.llm._multimodal import as_blocks, convert_messages
 
 
 def _split_system(
@@ -62,13 +27,13 @@ def _split_system(
     for msg in messages:
         marker = msg.get("cache_control")
         if msg.get("role") == "system":
-            blocks = _as_blocks(msg.get("content"))
+            blocks = as_blocks(msg.get("content"))
             if marker and blocks:
                 blocks[-1]["cache_control"] = marker
             system.extend(blocks)
             continue
         if marker:
-            blocks = _as_blocks(msg.get("content"))
+            blocks = as_blocks(msg.get("content"))
             blocks[-1]["cache_control"] = marker
             msg = {**{k: v for k, v in msg.items() if k != "cache_control"}, "content": blocks}
         rest.append(msg)
@@ -126,9 +91,7 @@ class AnthropicAdapter(LLMPort):
             "model": model or self._default_model,
             "max_tokens": max_tokens or 4096,
         }
-        system, kwargs["messages"] = _split_system(
-            _convert_tool_turns(convert_messages(messages, "anthropic"))
-        )
+        system, kwargs["messages"] = _split_system(convert_messages(messages, "anthropic"))
         if system:
             kwargs["system"] = system
 
