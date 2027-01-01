@@ -154,12 +154,14 @@ class HealthCheckService:
             settings = get_settings()
 
             providers = settings.available_providers()
+            stand_ins = settings.placeholder_keys()
+            note = f"Placeholder text instead of a key: {', '.join(stand_ins)}" if stand_ins else ""
             if not providers:
                 latency = (time.monotonic() - start_time) * 1000
                 return ComponentHealth(
                     name="llm_providers",
                     status=HealthStatus.UNHEALTHY,
-                    message="No LLM providers configured",
+                    message=". ".join(filter(None, ["No LLM providers configured", note])),
                     latency_ms=latency,
                     metadata={"configured": [], "available": []},
                 )
@@ -189,7 +191,11 @@ class HealthCheckService:
                 message = f"Some LLM providers unavailable ({available_count}/{len(providers)})"
             else:
                 status = HealthStatus.HEALTHY
-                message = f"All {len(providers)} LLM providers available"
+                message = f"{len(providers)} LLM provider keys set (not tested)"
+            if note:
+                if status is HealthStatus.HEALTHY:
+                    status = HealthStatus.DEGRADED
+                message = f"{message}. {note}"
 
             return ComponentHealth(
                 name="llm_providers",
