@@ -150,3 +150,44 @@ async def test_a_rerun_clears_the_failure_reason():
     await _run_to_failure(runner, repo, "rerun")
     assert await runner.rerun_failed_session("rerun", lambda s: ExplodingFlow(s)) is True
     assert "failure_reason" not in repo.sessions["rerun"].context.extra
+
+
+@pytest.mark.asyncio
+async def test_a_failed_run_releases_its_tools_before_the_retry_uses_them():
+    """Both flows share one tool set, so a late cleanup closed the retry's browser."""
+    log: list[str] = []
+
+    class _Flow(ExplodingFlow):
+        def __init__(self, session, name):
+            super().__init__(session)
+            self.name = name
+
+        async def run(self, prompt):
+            log.append(f"{self.name} runs")
+            if self.name == "first":
+                raise RuntimeError("provider exploded")
+            return
+            yield  # pragma: no cover - makes this an async generator
+
+        async def teardown(self):
+            log.append(f"{self.name} cleans up")
+
+    names = iter(["first", "retry"])
+
+    def factory(session):
+        flow = _Flow(session, next(names))
+        log.append(f"{flow.name} is built")
+        return flow
+
+    runner = TaskRunner(state_repo=MemoryRepo(), max_session_retries=1)
+    await runner.start_session(Session(id="s"), factory)
+    await _settle(runner, "s")
+
+    assert log == [
+        "first is built",
+        "first runs",
+        "first cleans up",
+        "retry is built",
+        "retry runs",
+        "retry cleans up",
+    ]

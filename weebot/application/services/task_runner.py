@@ -397,7 +397,7 @@ class TaskRunner:
 
         owns = _owns_persistence(flow)
         yielded: list = []
-        title = ""
+        title, retry = "", None
         try:
             run_prompt = prompt if prompt is not None else session.context.get("last_prompt", "")
             async for event in flow.run(run_prompt):
@@ -448,12 +448,10 @@ class TaskRunner:
                     remaining - 1,
                 )
                 await asyncio.sleep(backoff)
-                factory = state.factory
-                if factory:
-                    reloaded = await self._state_repo.load_session(session_id)
-                    if reloaded:
-                        await self._start_direct(reloaded, factory, prompt)
-                        return
+                reloaded = await self._state_repo.load_session(session_id)
+                if reloaded and state.factory:
+                    retry = (reloaded, state.factory, prompt)
+                    return
             try:
                 if owns:
                     session = _flow_view(session, flow, yielded, title)
@@ -496,6 +494,8 @@ class TaskRunner:
                 _get_tr_metrics().session_active.dec()
             except Exception:
                 logger.debug("Failed to decrement session active metric", exc_info=True)
+            if retry is not None:  # after teardown: the retry shares this flow's tools
+                await self._start_direct(*retry)
 
     async def _save_closing(
         self, session: Session, session_id: str, flow: BaseFlow, flow_session: Session | None
