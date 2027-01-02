@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 
+from weebot.application.flows.states._final_check import failed_check_notice, unresolved_blocks
 from weebot.application.flows.states.base import AgentStatus, FlowState, StateId, register_state
 from weebot.config.constants import (
     MAX_TOKENS_BRIEF,
@@ -60,7 +61,7 @@ class VerifyingState(FlowState):
         self._max_questions = max_questions
 
     async def execute(self, flow, prompt: str = ""):
-        """Verify the finished work, and say so when the check could not run.
+        """Verify the finished work, and say so when the check failed or could not run.
 
         A failed check does not block the finished work (E4), but it used to end in a log
         line only: the run said "Done" like a checked one.
@@ -69,6 +70,7 @@ class VerifyingState(FlowState):
         if extra:  # an earlier run of this session may have left its own
             extra.pop("verification_status", None)
             extra.pop("verification_skip_reason", None)
+            extra.pop("gate_failures", None)
         async for event in self._verify(flow):
             yield event
         extra = self._session_extra(flow)
@@ -78,10 +80,17 @@ class VerifyingState(FlowState):
                 flow._session.id,
                 extra.get("verification_skip_reason", "unknown"),
             )
-            # Emitted as well as yielded, so a page opened later still shows it.
-            notice = MessageEvent(role="assistant", message=NOT_CHECKED_NOTICE)
-            await flow._emit(notice)
-            yield notice
+            yield await self._tell(flow, NOT_CHECKED_NOTICE)
+        failed = failed_check_notice(extra.get("gate_failures") or [])
+        if failed:
+            yield await self._tell(flow, failed)
+
+    @staticmethod
+    async def _tell(flow, text: str) -> MessageEvent:
+        """Emitted as well as yielded, so a page opened later still shows it."""
+        notice = MessageEvent(role="assistant", message=text)
+        await flow._emit(notice)
+        return notice
 
     @staticmethod
     def _session_extra(flow) -> dict:
@@ -446,24 +455,9 @@ class VerifyingState(FlowState):
         # Only flag if the blocked command was the LAST attempt (not retried).
         # A blocked command followed by a successful retry is normal recovery.
         session = flow._session
-        from weebot.domain.models.event import ToolEvent
-
-        blocked_tool_names: set[str] = set()
-        successful_tool_names: set[str] = set()
-        for event in session.events:
-            if isinstance(event, ToolEvent):
-                tool_name = getattr(event, "tool_name", "")
-                result = str(getattr(event, "result", ""))
-                status = str(getattr(event, "status", ""))
-                if "blocked" in result.lower():
-                    blocked_tool_names.add(tool_name)
-                if "success" in result.lower() or status == "success":
-                    successful_tool_names.add(tool_name)
-
-        # Only flag blocked commands that were never retried successfully
-        unresolved_blocks = blocked_tool_names - successful_tool_names
-        if unresolved_blocks:
-            failures.append(f"blocked_commands:{','.join(list(unresolved_blocks)[:2])}")
+        blocks = unresolved_blocks(session.events)
+        if blocks:
+            failures.append(f"blocked_commands:{','.join(blocks[:2])}")
 
         # Gate 3: Unresolved errors — check for ErrorEvents without recovery.
         # An error followed by a successful step completion is normal recovery.
