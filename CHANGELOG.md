@@ -7,12 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.4.0] - 2027-01-02
+
+The first tagged release since 2.1.0. It covers everything since version 2.3.2 of July 2026.
+
+### Before you upgrade
+
+- Run `pip install -r requirements.txt` and `playwright install chromium`.
+- Backups are off until `WEEBOT_BACKUP_DIR` names a folder in `.env`. They run daily at 03:00 local time
+  while the backend runs.
+- Set `OLLAMA_ENABLED=false` if you do not run a local Ollama server.
+
+### Added
+
+- **Approvals**: a yes can cover a kind of command, a cheap model reviews commands that no rule
+  covers, and an automatic mode (`--auto`, and a switch in the web UI) still refuses the commands
+  that must never run unasked.
+- **Sessions**: rewind, retry and branch a conversation; resume a session that a stopped server
+  left running; a separate CANCELLED status; search that finds parts of words and non-Latin text.
+- **Coding tools**: variables stay between `python_execute` calls, edits match approximately and
+  refuse a file that changed meanwhile, and new language-server errors are reported after an edit.
+- **Connections**: an OpenAI-compatible API under `/v1`, trust levels for MCP servers, browser
+  logins filled from a credential vault, and `op://` and `bws://` references in `.env`.
+- **Learning**: the learning loops (saved rules, memory consolidation, skill promotion) are on by
+  default.
+- **Web UI**: a live plan checklist, the models and recorded cost of each task, and a mission
+  control page.
+- `install_tool` installs a missing dependency from PyPI, npm or winget.
+
+### Fixed
+
+- A tool call approved in the web UI runs and its step continues. The step used to start again and
+  ask for another approval each time (#237).
+- A final check that could not run is reported. It used to end without a word (#238).
+- A task that reads a file with the word "blocked" no longer fails its final check, and a failed
+  check is now told in the conversation (#242).
+- A stopped Ollama server no longer delays every model call, and its roles fall back to a cloud
+  model (#239).
+- The command line approval prompt shows the whole call before you answer (#240).
+- A restored database keeps the changes that were still in its write-ahead log (#231).
+- `health`, `costs`, `list-projects` and `export` end their process (#232).
+- Sub-agents stop when their workflow is cancelled (#233), and a failed run releases its tools
+  before its retry starts (#234).
+- Placeholder text in `.env` no longer counts as a provider key (#235).
+- Work that was not recovered is no longer reported as a success (#202), and a mail send that timed
+  out is reported as unknown (#198).
+- Defects found by whole-project audits in mail, gateways, scheduling, persistence and the shell and
+  network guards (#129, #130, #211, #216, #229).
+
+### Known limits
+
+- After a restart of the backend, a step that waited for approval starts again.
+- PostgreSQL is not tested for this release. Use SQLite.
+
 ### Production Readiness (Phases 0–2)
 
 #### Added
 - **Rate limiting**: tiered token-bucket middleware (5 tiers: health, read, mutating, webhook, expensive), configurable via `WEEBOT_RATE_LIMIT_ENABLED`, with `Retry-After` and `X-RateLimit-*` headers (#WI-12)
 - **Per-principal API keys**: `ApiKeyPort` + SQLite adapter, CLI key management (`weebot auth create-key`), backward-compatible with `WEEBOT_API_KEY` (#WI-11)
-- **Database backup**: online SQLite backup via `sqlite3.Connection.backup()`, integrity verification, 30-day retention, daily cron at 03:00 UTC (#WI-16)
+- **Database backup**: online SQLite backup via `sqlite3.Connection.backup()`, integrity verification, 30-day retention, daily cron at 03:00 local time (#WI-16)
 - **Container hardening**: non-root user, `cap_drop: ALL`, `read_only` filesystem, `tmpfs` mounts, resource limits, Valkey password authentication (#WI-13)
 - **Frontend quality gates**: CI job running `npm ci`, `npm run lint`, `tsc --noEmit`, `npm run build` (#WI-15)
 - **Supply-chain scanning**: dedicated `security-scan` CI job with `pip-audit`, `bandit` SAST, and `npm audit` (#WI-10)
