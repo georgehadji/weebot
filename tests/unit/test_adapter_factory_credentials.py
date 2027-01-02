@@ -82,3 +82,12 @@ def test_openai_and_anthropic_direct_get_their_own_keys(monkeypatch):
         provider="anthropic", model="claude-sonnet-5.5", api_key=None
     )
     assert getattr(anthropic, "_client").api_key == "sk-ant-key"
+
+
+def test_placeholder_text_counts_as_no_direct_key(monkeypatch):
+    from weebot.config.settings import get_settings
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "REDACTED")
+    get_settings.cache_clear()
+    assert _resolve_direct_key("DEEPSEEK_API_KEY") is None
+    assert _has_direct_key("DEEPSEEK_API_KEY") is False

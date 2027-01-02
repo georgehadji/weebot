@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A role model picked in the web UI is skipped while its endpoint is off (an `ollama/` model with
+  `OLLAMA_ENABLED=false`, a `free/` model with no free roles). It used to be sent to OpenRouter first
+  and fail on every call.
+- Placeholder text such as `REDACTED` in a direct provider key counts as no key. DeepSeek and Kimi calls
+  used to try the vendor's own API with it, and fail there, before OpenRouter.
+
 ## [2.4.0] - 2027-01-02
 
 The first tagged release since 2.1.0. It covers everything since version 2.3.2 of July 2026.

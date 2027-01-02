@@ -99,3 +99,9 @@ Public scores put Haiku far behind (22 against 48), so both ran the same tasks o
 
 - The reviewer is the closest call. Sol named the bug in 20 of 20 buggy cases, Haiku in 17 of 20; it approved one bug, a `raise e` after the `except` block, both times. Each wrongly flagged 4 of 12 correct functions.
 - Limits: the samples are small, the tasks are synthetic, and the researcher answered from a supplied text, not from a web search. Sol's researcher runs had `max_tokens=6000`, because the account had too little credit for an uncapped call.
+
+## Re-check, 2027-01-02
+
+No route changed. Sources: Artificial Analysis pages and release news. OpenRouter's own list was **not** re-read, so prices and ids are those of 2026-12-29.
+
+- **Grok 5** (beta since 2026-12-31) is the one new candidate: AA index 57 at its default effort (medium), $2/$6 per million tokens, against Sol 6.2's $2/$10. API access is by request and it is not in the catalog. Evaluate it for planner_sub, coder, critic and analyst once OpenRouter lists it.
