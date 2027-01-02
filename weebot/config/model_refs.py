@@ -156,7 +156,27 @@ def get_model_cascade_for_role(role: str | None) -> list[str]:
     from weebot.config.role_overrides import get_overrides
 
     chosen = get_overrides().get(role or "")
+    if chosen and _local_endpoint_off(chosen):
+        logger.warning("%s: skipping the picked model %s, its endpoint is off", role, chosen)
+        chosen = None
     return [chosen, *(m for m in cascade if m != chosen)] if chosen else cascade
+
+
+def _local_endpoint_off(model_id: str) -> bool:
+    """True for an ``ollama/`` or ``free/`` id whose endpoint is switched off in settings.
+
+    Nothing routes such an id locally then (``LocalModelRouter`` is not built), so it would
+    go to OpenRouter, which does not know it, and cost a failed call every time.
+    """
+    if model_id.startswith("ollama/"):
+        from weebot.config.settings import get_settings
+
+        return not get_settings().ollama_enabled
+    if model_id.startswith("free/"):
+        from weebot.config.free_models import role_models
+
+        return not role_models()
+    return False
 
 
 def role_primary_model(role: str, *, local: bool = True) -> str | None:

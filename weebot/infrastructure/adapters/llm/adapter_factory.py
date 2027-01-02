@@ -432,19 +432,23 @@ def _resolve_direct_key(env_var: str) -> str | None:
 
     This is the one canonical resolution path for provider direct-API keys —
     used both to fetch the key value (here) and to check its presence
-    (``_has_direct_key``), so the two can never disagree.
+    (``_has_direct_key``), so the two can never disagree. Stand-in text such as
+    ``REDACTED`` counts as no key: it would fail at the provider before OpenRouter is tried.
     """
     field = _SETTINGS_FIELD_MAP.get(env_var)
     if field:
         try:
-            from weebot.config.settings import get_settings
+            from weebot.config.settings import get_settings, is_placeholder_key
 
             val = getattr(get_settings(), field, None)
-            if val and val.strip():
+            if val and val.strip() and not is_placeholder_key(val):
                 return val
         except Exception:
             pass
-    return os.getenv(env_var) or None
+    from weebot.config.settings import is_placeholder_key
+
+    val = os.getenv(env_var)
+    return val if val and not is_placeholder_key(val) else None
 
 
 def _ollama_enabled() -> bool:

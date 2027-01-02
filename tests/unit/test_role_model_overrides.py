@@ -7,7 +7,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from weebot.config import role_overrides
-from weebot.config.model_refs import ROLE_MODEL_CONFIG, get_model_cascade_for_role
+from weebot.config.model_refs import (
+    ROLE_MODEL_CONFIG,
+    get_model_cascade_for_role,
+    role_primary_model,
+)
 from weebot.interfaces.web.auth import require_mutation_identity
 from weebot.interfaces.web.routers.models import router
 
@@ -49,3 +53,23 @@ def test_unknown_role_and_model_are_rejected(client):
     assert client.put("/api/models/roles/nope", json={"model": "x"}).status_code == 404
     assert client.put("/api/models/roles/executor", json={"model": "nope/none"}).status_code == 400
     assert client.delete("/api/models/roles/nope").status_code == 404
+
+
+@pytest.mark.parametrize("pick", ["ollama/qwen3-weebot", "free/groq/openai/gpt-oss-120b"])
+def test_a_pick_whose_endpoint_is_off_is_skipped(client, monkeypatch, pick):
+    """A pick saved while Ollama was on used to send every planning call to OpenRouter first."""
+    from weebot.config.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "ollama_enabled", False)
+    monkeypatch.setattr(get_settings(), "free_roles", "")
+    role_overrides.set_override("planner", pick)
+    assert get_model_cascade_for_role("planner") == ROLE_MODEL_CONFIG["planner"]
+    assert role_primary_model("planner") == ROLE_MODEL_CONFIG["planner"][0]
+
+
+def test_an_ollama_pick_is_used_while_ollama_is_on(client, monkeypatch):
+    from weebot.config.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "ollama_enabled", True)
+    role_overrides.set_override("planner", "ollama/qwen3-weebot")
+    assert get_model_cascade_for_role("planner")[0] == "ollama/qwen3-weebot"
