@@ -30,13 +30,20 @@ from weebot.config.constants import (
 )
 from weebot.domain.exceptions import LLMAuthenticationError
 from weebot.domain.models.audit import VerificationStatus
-from weebot.domain.models.event import VerificationEvent
+from weebot.domain.models.event import MessageEvent, VerificationEvent
 from weebot.models.structured_output import VerifierScores, extract_json_text
 
 _log = logging.getLogger(__name__)
 
 # Number of consecutive auth errors before skipping verification.
 _MAX_AUTH_RETRIES = 2
+
+_ANSWER_FAILED = "(verification failed)"
+
+NOT_CHECKED_NOTICE = (
+    "Note: the final check of this result could not run, so nothing has verified it. "
+    "Please check it yourself before you rely on it."
+)
 
 
 @register_state(StateId.VERIFYING)
@@ -53,11 +60,40 @@ class VerifyingState(FlowState):
         self._max_questions = max_questions
 
     async def execute(self, flow, prompt: str = ""):
+        """Verify the finished work, and say so when the check could not run.
+
+        A failed check does not block the finished work (E4), but it used to end in a log
+        line only: the run said "Done" like a checked one.
+        """
+        extra = self._session_extra(flow)
+        if extra:  # an earlier run of this session may have left its own
+            extra.pop("verification_status", None)
+            extra.pop("verification_skip_reason", None)
+        async for event in self._verify(flow):
+            yield event
+        extra = self._session_extra(flow)
+        if extra.get("verification_status") == VerificationStatus.NOT_RUN.value:
+            _log.warning(
+                "Session %s finished without its final check (%s)",
+                flow._session.id,
+                extra.get("verification_skip_reason", "unknown"),
+            )
+            # Emitted as well as yielded, so a page opened later still shows it.
+            notice = MessageEvent(role="assistant", message=NOT_CHECKED_NOTICE)
+            await flow._emit(notice)
+            yield notice
+
+    @staticmethod
+    def _session_extra(flow) -> dict:
+        context = getattr(getattr(flow, "_session", None), "context", None)
+        extra = getattr(context, "extra", None)
+        return extra if isinstance(extra, dict) else {}
+
+    async def _verify(self, flow):
         """Run the CoVe verification pipeline.
 
         Args:
             flow: The PlanActFlow instance (provides llm, session, plan).
-            prompt: Not used — verification runs on the flow's current plan/session.
         """
         from weebot.config.settings import get_settings
 
@@ -123,6 +159,13 @@ class VerifyingState(FlowState):
 
                 flow.set_state(CompletedState())
                 return
+            except Exception:
+                _log.warning("Verification skipped: question generation failed", exc_info=True)
+                self._stamp_not_run(flow, reason="llm_error:question_generation")
+                from weebot.application.flows.states.completed import CompletedState
+
+                flow.set_state(CompletedState())
+                return
             if not questions:
                 _log.debug("No verification questions generated — skipping")
                 from weebot.application.flows.states.completed import CompletedState
@@ -132,9 +175,13 @@ class VerifyingState(FlowState):
 
             # ── Step 2: Answer each independently (factored) ────────────
             inconsistencies: list[tuple[str, str, str]] = []  # (question, answer, original_claim)
+            unanswered = 0  # the call failed: neither a pass nor a contradiction
             for question in questions:
                 try:
                     answer = await self._answer_independently(flow, question)
+                    if answer == _ANSWER_FAILED:
+                        unanswered += 1
+                        continue
                     # Unverifiable is not a contradiction: counting "the
                     # evidence does not say" as inconsistent rewrote correct
                     # summaries on most runs.
@@ -199,6 +246,12 @@ class VerifyingState(FlowState):
                     answer="FAILED",
                     consistent=False,
                 )
+
+            if unanswered == len(questions):  # nothing was checked, whatever the score says
+                verification_status = VerificationStatus.NOT_RUN
+                self._stamp_not_run(flow, reason="llm_error:answer_loop")
+            elif verification_status is VerificationStatus.NOT_RUN:
+                self._stamp_not_run(flow, reason="llm_error:scoring")
 
             # Store scores + gate results on session for stamp
             if hasattr(flow._session, "context"):
@@ -584,14 +637,11 @@ class VerifyingState(FlowState):
                 if line.strip() and "?" in line
             ]
             return questions[:n]
-        except LLMAuthenticationError:
-            # Must reach execute()'s LLMAuthenticationError handler, not be
-            # swallowed here as an empty result — an infra failure must
-            # stamp NOT_RUN, not read as "the LLM found nothing to ask".
-            raise
         except Exception:
+            # Must reach _verify(), not be swallowed here as an empty result — a failed
+            # call must stamp NOT_RUN, not read as "the LLM found nothing to ask".
             _log.debug("Failed to generate verification questions", exc_info=True)
-            return []
+            raise
 
     async def _answer_independently(self, flow, question: str) -> str:
         """Answer a verification question WITHOUT seeing the original summary.
@@ -647,8 +697,8 @@ class VerifyingState(FlowState):
             # not treat it as an ordinary answer failure (E6).
             raise
         except Exception:
-            _log.debug("Failed to answer verification question", exc_info=True)
-            return "(verification failed)"
+            _log.warning("Failed to answer a verification question", exc_info=True)
+            return _ANSWER_FAILED
 
     @staticmethod
     def _is_unverifiable(answer: str) -> bool:
