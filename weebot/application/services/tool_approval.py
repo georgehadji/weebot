@@ -9,7 +9,7 @@ ASK verdict to ``current_approval()``:
 * ``FlowPauseApproval`` -- web UI and chat gateways: the call is answered
   ``PENDING``; the executor emits ``ToolApprovalEvent``, the flow pauses with
   gate ``"tool_approval"``, and on "yes" ``FlowRouter`` records a grant through
-  ``record_flow_reply`` and the step runs again.
+  ``record_flow_reply`` and the step goes on from that call (``paused_steps``).
 
 Grants live in one process-wide ``ApprovalManager``: single use, bound to
 ``call_fingerprint(tool, args)``, 10-minute expiry, session-scoped. Entry
@@ -33,6 +33,7 @@ from weebot.application.ports.approval_port import (
     ToolCallApproval,
 )
 from weebot.application.ports.guardian_port import GuardianPort, GuardianVerdict
+from weebot.application.services.paused_steps import paused_steps
 from weebot.core.approval import ApprovalManager
 from weebot.core.approval_scopes import ScopedGrants
 from weebot.domain.models.tool_result import ToolResult
@@ -507,6 +508,7 @@ def record_flow_reply(
     data = {"tool_name": pending.get("tool_name"), "fingerprint": fingerprint, "channel": "flow"}
     if not approved or not fingerprint:
         logger.info("approval declined for %s", pending.get("tool_name"))
+        paused_steps().forget_session(session_id)  # the step is re-planned, not carried on
         _journal("approval_denied", session_id, data)
         return False
     if always_host and response in ALWAYS_TOKENS:

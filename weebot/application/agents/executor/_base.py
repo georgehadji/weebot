@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections import OrderedDict, deque
 from typing import Any, TYPE_CHECKING
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 
 if TYPE_CHECKING:
     from weebot.application.middleware.chain import MiddlewareChain
@@ -15,12 +15,11 @@ if TYPE_CHECKING:
 
 from weebot.application.agents.executor._iteration_guard import (
     DEFAULT_MAX_CONTEXT_TURNS,
-    IterationGuard,
 )
 from weebot.application.agents.executor._loop_detectors import GuardConfig
 from weebot.application.agents.executor._system_prompt import load_executor_system_prompt
 from weebot.application.agents.executor._step_setup import build_step_prompts, prime_step
-from weebot.application.agents.executor._tool_batch import ToolBatchRunner
+from weebot.application.agents.executor._step_pause import hold_paused_step, open_step
 from weebot.application.agents.executor._turn import next_turn, retry_empty_turn, spend_so_far
 
 from weebot.application.ports.event_bus_port import EventBusPort
@@ -446,6 +445,10 @@ class ExecutorAgent:
 
         return VISION_IN_LOOP_ENABLED and VISION_REFLECTION_ENABLED
 
+    # Tool results of this step from before an approval pause (set by ``open_step``); the
+    # post-step gates judge the whole step, not only what ran after the answer.
+    events_before_pause: Sequence[AgentEvent] = ()
+
     # The plan whose tool scope was pinned (WEEBOT_TOOL_SCOPE_GRANULARITY=plan), and that scope.
     _plan_tool_scope: tuple[Plan, frozenset[str]] | None = None
 
@@ -503,14 +506,7 @@ class ExecutorAgent:
 
         await build_step_prompts(self, plan, step, user_input, primed.tool_note)
 
-        guard = IterationGuard(step.id, self._guard_config)
-        batch = ToolBatchRunner(self._guard_config)
         step_spend_start = spend_so_far(self)
-        step_result = ""
-        loop_error: str | None = None
-        abort_step = False
-        paused = False  # stopped for a human: the step has not finished
-        thought_iteration = 0
 
         # ── Tier 1.3: TrajectoryMonitor — reset per-step windows, preserve cross-step ──
         if self._trajectory_monitor is not None:
@@ -518,7 +514,15 @@ class ExecutorAgent:
             self._trajectory_monitor.set_step_context(step.description or "")
 
         self._step_budget.reset()
-        while self._step_budget.consume():
+        # A step that stopped for an approval goes on from the call the person was shown.
+        guard, batch, thought_iteration, outcome = await open_step(self, session_id, step)
+        for event in outcome.events:
+            yield event
+        step_result, loop_error = outcome.step_result, outcome.loop_error
+        abort_step = outcome.abort_step
+        paused = outcome.paused  # stopped for a human: the step has not finished
+
+        while not abort_step and self._step_budget.consume():
             guard.record_loop_turn()
 
             if guard.is_tool_call_budget_exhausted():
@@ -597,6 +601,8 @@ class ExecutorAgent:
             paused = outcome.paused
             if abort_step:
                 break
+
+        hold_paused_step(self, session_id, step, outcome, guard, batch, thought_iteration)
 
         # Delegate to extracted step-completion handler
         async for event in self._handle_step_completion(

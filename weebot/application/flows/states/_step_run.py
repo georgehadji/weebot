@@ -46,6 +46,9 @@ class StepRun:
 
     rejected: str | None = None
     events: list[AgentEvent] = field(default_factory=list)
+    # The step's tool results from before an approval pause. Already emitted then, so they are
+    # judged with the rest of the step (``step_events``) but never emitted again.
+    earlier: list[AgentEvent] = field(default_factory=list)
     hitl_paused: bool = False
     # A human_only approval (an approval floor) was raised: AUTO mode must pause for it.
     human_floor: bool = False
@@ -54,6 +57,11 @@ class StepRun:
     result_text: str = ""
     elapsed_s: float = 0.0
     skills_used: list[str] = field(default_factory=list)  # candidate skills in the prompt
+
+    @property
+    def step_events(self) -> list[AgentEvent]:
+        """Everything the step did, over its approval pauses."""
+        return [*self.earlier, *self.events]
 
 
 async def run_step_command(context: PlanActFlow, step: Step, effective_prompt: str) -> StepRun:
@@ -102,6 +110,7 @@ async def run_step_command(context: PlanActFlow, step: Step, effective_prompt: s
     context.record_step_usage(data.get("token_usage"), data.get("skill_gaps"))
 
     run = StepRun(elapsed_s=elapsed, skills_used=list(data.get("skills_used") or []))
+    run.earlier = _reconstruct(data.get("events_before_pause", []))
     for event in _reconstruct(data.get("events", [])):
         run.events.append(event)
         # A pause is marked on the session BEFORE its event is emitted, so the row a client
@@ -139,7 +148,7 @@ async def run_step_command(context: PlanActFlow, step: Step, effective_prompt: s
     if step_fetched_inbound_mail(run.events):
         context._session = context._session.set_fact("atomic_mail_inbound_pending", True)
 
-    run.result_text = _longest_output(run.events)
+    run.result_text = _longest_output(run.step_events)
     return run
 
 

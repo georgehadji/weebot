@@ -13,6 +13,11 @@ from typing import Any
 from weebot.domain.models.event import AgentEvent, ToolApprovalEvent, WaitForUserEvent
 
 
+def needs_approval(result: Any) -> bool:
+    """True when a guard holds the call until a person approves it: it has not run."""
+    return bool((getattr(result, "data", None) or {}).get("approval_required"))
+
+
 def pause_events(result: Any, tool_name: str) -> list[AgentEvent] | None:
     """Events that pause the step for a human, or None when the result asks nothing.
 
