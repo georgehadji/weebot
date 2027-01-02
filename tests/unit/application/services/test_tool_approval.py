@@ -113,6 +113,31 @@ class TestStrategies:
 
         assert await ConsoleApproval(ask).resolve(_request()) is ApprovalOutcome.DENIED
 
+    async def test_console_shows_an_ordinary_script_whole(self):
+        """800 characters used to be the limit: most scripts were approved half-read."""
+        script = "\n".join(f"print('line {i}')" for i in range(150))
+        prompts = []
+
+        async def ask(prompt):
+            prompts.append(prompt)
+            return "y"
+
+        await ConsoleApproval(ask).resolve(_request(arguments={"code": script}))
+        assert script in prompts[0] and "[v]" not in prompts[0]
+
+    @pytest.mark.parametrize("arguments", [{"code": "x" * 9000}, {"path": "a", "text": "y" * 9000}])
+    async def test_console_offers_all_of_a_call_it_had_to_cut(self, arguments):
+        prompts, answers = [], ["v", "y"]
+
+        async def ask(prompt):
+            prompts.append(prompt)
+            return answers.pop(0)
+
+        outcome = await ConsoleApproval(ask).resolve(_request(arguments=arguments))
+        assert outcome is ApprovalOutcome.APPROVED
+        assert "characters hidden" in prompts[0] and "[v] view the whole call" in prompts[0]
+        assert max(arguments.values(), key=len) in prompts[1]
+
     async def test_console_always_allowlists_the_host(self, monkeypatch):
         allowed = []
         monkeypatch.setattr(tool_approval, "allow_host", allowed.append)

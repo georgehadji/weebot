@@ -131,7 +131,7 @@ def _answer_user_gate(
     approved = response in _APPROVE_TOKENS
     if gate == TOOL_APPROVAL:
         # ADR-013: "yes" becomes a single-use grant for the exact call the step paused on,
-        # which the re-run step then consumes; "always" also allowlists a first-time egress host.
+        # which the resumed step then consumes; "always" also allowlists a first-time egress host.
         from weebot.application.services.session_cost import BUDGET_TOOL_NAME
         from weebot.application.services.tool_approval import record_flow_reply
 

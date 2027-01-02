@@ -40,4 +40,7 @@ class DeleteSession:
         from weebot.application.services.tool_approval import denial_breaker
 
         denial_breaker().forget_session(session_id)
+        from weebot.application.services.paused_steps import paused_steps
+
+        paused_steps().forget_session(session_id)
         return results

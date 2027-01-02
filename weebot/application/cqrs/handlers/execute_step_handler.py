@@ -152,6 +152,10 @@ class ExecuteStepHandler(CommandHandler):
                     "session_id": command.session_id,
                     "step_id": command.step_id,
                     "events": events,
+                    # Already emitted before an approval pause; for the post-step gates.
+                    "events_before_pause": [
+                        e.model_dump() for e in getattr(executor, "events_before_pause", ())
+                    ],
                     "status": "step_executed",
                     # The flow totals these (ADR-015): it no longer reads them
                     # from an executor that never ran a step.

@@ -29,7 +29,11 @@ from weebot.application.agents.executor._loop_detectors import (
     GuardConfig,
     Verdict,
 )
-from weebot.application.agents.executor._step_result_handler import feed_vision, pause_events
+from weebot.application.agents.executor._step_result_handler import (
+    feed_vision,
+    needs_approval,
+    pause_events,
+)
 from weebot.application.services.spillover import spill_over_budget, turn_budget
 from weebot.core.log_context import session_id_var
 from weebot.domain.models.event import (
@@ -104,6 +108,10 @@ class BatchOutcome:
     abort_step: bool = False
     paused: bool = False
     """The step stopped for a human (an approval or a question), so it has not finished."""
+    waiting: list[tuple[dict, ToolResult]] = field(default_factory=list)
+    """Set when a call needs approval: that call and the ones after it, still unanswered."""
+    notes: list[str] = field(default_factory=list)
+    """Recovery hints held back with ``waiting``; they follow the last tool message."""
     loop_error: str | None = None
     step_result: str = ""
     terminate: bool = False
@@ -117,6 +125,7 @@ class ToolBatchRunner:
         self._stubs = DuplicateResultStub((config or GuardConfig()).stub_min_chars)
         self.tool_calls_attempted = 0
         self.tool_calls_succeeded = 0
+        self.called: list[AgentEvent] = []  # every answered call of the step, over its pauses
         self._semantic_loop_recoveries = 0
         self._last_error_class: str | None = None
         self._error_class_streak: dict[str, int] = {}
@@ -147,17 +156,64 @@ class ToolBatchRunner:
             f"Mismatched result count {len(results)} vs tool call count {len(prepared)}"
         )
 
+        await self._spill(executor, prepared, results)
+        pairs = list(zip(prepared, results, strict=False))
+        return await self._answer(executor, step, pairs, guard, outcome, hints)
+
+    async def resume(
+        self,
+        executor: ExecutorAgent,
+        step: Step,
+        waiting: list[tuple[dict, ToolResult]],
+        guard: Any,
+        *,
+        step_result: str,
+        notes: list[str],
+    ) -> BatchOutcome:
+        """Finish a batch that stopped for an approval.
+
+        The calls that asked run now, with the arguments the person saw. They pass every
+        guard again, so one without a grant asks again. The others keep their results.
+        """
+        outcome = BatchOutcome(step_result=step_result)
+        asked = [call for call, result in waiting if needs_approval(result)]
+        results = await executor._tool_executor.execute_tool_batch(asked)
+        await self._spill(executor, asked, results)
+        fresh = iter(results)
+        pairs = [
+            (call, next(fresh) if needs_approval(result) else result) for call, result in waiting
+        ]
+        return await self._answer(executor, step, pairs, guard, outcome, list(notes))
+
+    @staticmethod
+    async def _spill(executor: ExecutorAgent, calls: list[dict], results: list) -> None:
+        """Move what is over the turn's output budget to the spillover store, in place."""
         store = executor._spillover_store
         if store is not None:
             await spill_over_budget(
                 store,
                 session_id_var.get() or "unknown",
-                [tc["function"]["name"] for tc in prepared],
+                [call["function"]["name"] for call in calls],
                 results,
                 turn_budget(),
             )
 
-        for tool_call, result in zip(prepared, results, strict=False):
+    async def _answer(
+        self,
+        executor: ExecutorAgent,
+        step: Step,
+        pairs: list[tuple[dict, ToolResult]],
+        guard: Any,
+        outcome: BatchOutcome,
+        hints: list[str],
+    ) -> BatchOutcome:
+        """Process the results in order, then add the recovery hints."""
+        for index, (tool_call, result) in enumerate(pairs):
+            if needs_approval(result):
+                # Not a result yet, so no loop or error policy counts it.
+                self._ask(tool_call, result, outcome)
+                outcome.waiting, outcome.notes = pairs[index:], hints
+                return outcome
             await self._process_one(executor, step, tool_call, result, guard, outcome, hints)
             if outcome.abort_step:
                 break
@@ -214,6 +270,16 @@ class ToolBatchRunner:
             prepared.append(tool_call)
         return prepared
 
+    @staticmethod
+    def _ask(tool_call: dict, result: ToolResult, outcome: BatchOutcome) -> None:
+        """Stop the step and put the call in front of the person."""
+        name = tool_call["function"]["name"]
+        args = parse_args_for_event(tool_call["function"].get("arguments", "{}"))
+        outcome.events.append(_called_event(tool_call, args, result))
+        outcome.events.extend(pause_events(result, name) or [])
+        outcome.abort_step = True
+        outcome.paused = True
+
     # ── one result ───────────────────────────────────────────────────────────
 
     async def _process_one(
@@ -251,7 +317,9 @@ class ToolBatchRunner:
         if result is None:
             return
 
-        outcome.events.append(_called_event(tool_call, event_args, result))
+        called = _called_event(tool_call, event_args, result)
+        outcome.events.append(called)
+        self.called.append(called)
 
         if result.data:
             executor._facts[tool_name] = result.data
