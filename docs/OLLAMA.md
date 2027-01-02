@@ -41,8 +41,10 @@ OLLAMA_ROLES=summarizer,documentation,verifier=gemma4:31b-cloud,subagent=gemma4:
 - The local model is `ollama/<OLLAMA_MODEL>` in the catalog (`config/local_models.py`): cost 0,
   tier `LOCAL`.
 - For each role in `OLLAMA_ROLES` it is tried **first**; the normal cloud cascade stays behind
-  it. If the server is stopped, fails, or has not answered in 20 s (the cascade's hedge delay),
-  the cloud models run as before.
+  it. If the server is stopped, the next model runs at once and a warning says so. If a call
+  fails, or has not answered in 20 s (the cascade's hedge delay), the cloud models run as before.
+- Parts of Weebot that use one model per role (the planner, the final check, the reviewers) fall
+  back to the role's first cloud model when the Ollama call fails.
 - `LocalModelRouter` (`infrastructure/adapters/llm/local_router_adapter.py`) sends `ollama/...`
   ids to `OLLAMA_BASE_URL`; everything else goes where it went before.
 - The cascade's low-credit filter never drops the local model.

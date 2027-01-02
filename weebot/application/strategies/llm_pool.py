@@ -211,7 +211,7 @@ class BoundedLLMAdapter(LLMPort):
         # reports its own completion: reporting here too would count it twice.
         direct = _ADMITTED.get() == 0
         started = time.monotonic()
-        outcome = "ok"
+        outcome = "cancelled"  # CancelledError is no Exception: a dropped call read as "ok"
         response: LLMResponse | None = None
         try:
             async with self._pool:
@@ -224,6 +224,7 @@ class BoundedLLMAdapter(LLMPort):
                     temperature=temperature,
                     max_tokens=max_tokens,
                 )
+            outcome = "ok"
             return response
         except LLMCapacityExhaustedError:
             outcome = "saturated"

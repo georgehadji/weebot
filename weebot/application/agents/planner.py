@@ -199,6 +199,18 @@ class PlannerAgent:
         Without it the adapter's retry ladder could sleep through all its delays
         on one plan, since only the cascade set a deadline (A26).
         """
+        try:
+            return await self._plan_call(messages)
+        except Exception as exc:
+            if not (self._model or "").startswith("ollama/"):
+                raise
+            # One model, no cascade: a stopped Ollama server must not end the planning.
+            fallback = role_primary_model("planner", local=False)
+            logger.warning("Planner: %s failed (%s), using %s", self._model, exc, fallback)
+            self._model = fallback
+            return await self._plan_call(messages)
+
+    async def _plan_call(self, messages: list[dict[str, Any]]) -> Any:
         with deadline_scope(_PLAN_CALL_DEADLINE_S):
             return await self._llm.chat(
                 messages=messages,
