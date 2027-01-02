@@ -64,7 +64,7 @@ grant for this exact call?* A channel is selected at the composition root:
 - **Flow pause** (web UI, chat gateways). `GuardedTool` returns a result tagged
   `approval_required` and the executor emits `ToolApprovalEvent`. The flow pauses through
   `pause_for_user` with gate `"tool_approval"`. On resume, `FlowRouter` turns "yes" into
-  a grant and re-runs the step; the call finds the grant and proceeds. "no" or anything
+  a grant and resumes the step at the held call, which finds the grant and proceeds. "no" or anything
   else ends the step as refused.
 
 ### 2. A grant is single-use, exact, and short-lived
@@ -124,7 +124,9 @@ Lands with the chain still in observe mode. Enforce (W3.7) is flipped only after
 - Grants cannot be replayed, widened or kept.
 
 ### Negative
-- Flow-pause re-runs the step, so a step that ran tools before the ASK runs them again.
+- Flow-pause carries the step on from the held call (`services/paused_steps.py`, added
+  2027-01-02). The held step is in memory, like the grants: after a restart the step starts
+  over, so tools that ran before the ASK run again and the call is asked again.
   Steps are already re-runnable (UpdatingState retries), but non-idempotent tools earlier
   in the same step repeat.
 - MCP clients get a refusal they cannot approve from inside the protocol.

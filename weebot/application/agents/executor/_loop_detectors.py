@@ -149,6 +149,10 @@ class WallClockWrapUp:
         self._start = clock()
         self._fired = False
 
+    def exclude(self, seconds: float) -> None:
+        """Do not count *seconds* spent waiting for a person."""
+        self._start += seconds
+
     def observe(self) -> str | None:
         if self._fired or self._clock() - self._start < self._limit:
             return None
