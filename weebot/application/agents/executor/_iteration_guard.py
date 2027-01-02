@@ -126,6 +126,10 @@ class IterationGuard:
         """RETRY while the wasted spend stays small, otherwise STOP (H11)."""
         return self._empty.observe(turn_cost, step_cost)
 
+    def exclude_wait(self, seconds: float) -> None:
+        """The step waited *seconds* for a person; its wall-clock budget does not count them."""
+        self._wall_clock.exclude(seconds)
+
     def wrap_up_note(self) -> str | None:
         """The one note asking the model to finish, once the step's time is mostly used."""
         return self._wall_clock.observe()

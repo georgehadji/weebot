@@ -20,7 +20,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock
 
 from weebot.application.flows.states.completed import CompletedState
-from weebot.application.flows.states.verifying import VerifyingState
+from weebot.application.flows.states.verifying import NOT_CHECKED_NOTICE, VerifyingState
 from weebot.domain.exceptions import LLMAuthenticationError
 from weebot.domain.models.audit import AuditDimension, VerificationStatus
 from weebot.domain.models.plan import Plan, Step, StepStatus
@@ -41,6 +41,7 @@ def _flow_with_completed_step() -> MagicMock:
     flow._workspace_snapshots = None  # E7b guard off unless a test wires it
     flow._hooks = None  # MagicMock's auto-attr would be truthy + non-awaitable
     flow._session = Session()
+    flow._emit = AsyncMock()
     step = Step(description="do thing", status=StepStatus.COMPLETED, result="did thing")
     flow._plan = Plan(goal="g", steps=[step])
     flow._states: list = []
@@ -112,17 +113,55 @@ async def test_non_auth_exception_in_consistency_check_fails_closed():
 
 
 @pytest.mark.asyncio
-async def test_non_auth_exception_in_question_generation_returns_empty():
-    """Non-auth failures during question generation degrade to skipping
-    verification (no questions), not a raised exception."""
-    flow = MagicMock()
-    flow._verifier_llm = None
+async def test_non_auth_exception_in_question_generation_stamps_not_run():
+    """Two real runs said "Done" after this call failed: it read as "nothing to ask"."""
+    flow = _flow_with_completed_step()
     flow._llm = MagicMock()
     flow._llm.chat = AsyncMock(side_effect=RuntimeError("transient network error"))
 
-    result = await VerifyingState()._generate_questions(flow, "summary", 3)
+    events = [e async for e in VerifyingState().execute(flow)]
 
-    assert result == []
+    extra = _verification_extra(flow)
+    assert extra.get("verification_status") == "not_run"
+    assert extra.get("verification_skip_reason") == "llm_error:question_generation"
+    assert isinstance(flow._states[-1], CompletedState)  # the finished work still completes
+    assert [e.message for e in events] == [NOT_CHECKED_NOTICE]
+
+
+_SCORES = '{"correctness": 5, "completeness": 5, "specificity": 5, "restraint": 5}'
+
+
+@pytest.mark.asyncio
+async def test_failed_answers_are_not_a_check_and_do_not_rewrite_the_summary(monkeypatch):
+    flow = _flow_with_completed_step()
+    flow._llm = MagicMock()
+    replies = [MagicMock(content="Did it work?"), RuntimeError("down"), MagicMock(content=_SCORES)]
+    flow._llm.chat = AsyncMock(side_effect=replies)
+    state = VerifyingState()
+    monkeypatch.setattr(state, "_gate_sweep", AsyncMock(return_value=[]))
+
+    events = [e async for e in state.execute(flow)]
+
+    assert _verification_extra(flow).get("verification_status") == "not_run"
+    assert [e.message for e in events] == [NOT_CHECKED_NOTICE]
+
+
+@pytest.mark.asyncio
+async def test_a_check_that_ran_says_nothing_and_clears_an_old_stamp(monkeypatch):
+    flow = _flow_with_completed_step()
+    flow._session.context.extra["verification_status"] = "not_run"
+    flow._session.context.extra["verification_skip_reason"] = "llm_error:question_generation"
+    flow._llm = MagicMock()
+    replies = ["Did it work?", "It worked.", "YES", _SCORES]
+    flow._llm.chat = AsyncMock(side_effect=[MagicMock(content=r) for r in replies])
+    state = VerifyingState()
+    monkeypatch.setattr(state, "_gate_sweep", AsyncMock(return_value=[]))
+
+    events = [e async for e in state.execute(flow)]
+
+    assert [type(e).__name__ for e in events] == ["VerificationEvent"]
+    extra = _verification_extra(flow)
+    assert extra["verification_status"] == "passed" and "verification_skip_reason" not in extra
 
 
 def test_llm_resolver_prefers_verifier_llm_when_set():
