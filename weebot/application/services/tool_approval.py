@@ -269,9 +269,17 @@ class ConsoleApproval(ApprovalPort):
         )
         if request.pattern:
             options = f"[y] once  [s] this session  [a] always allow '{request.pattern}'  [n] no"
+        # A long call is cut in the middle, so offer all of it: nobody can judge code that the
+        # prompt hides.
+        cut = render_call(request.arguments) != render_call(request.arguments, limit=None)
+        if cut:
+            options += "  [v] view the whole call"
         question = f"\n{approval_prompt(request, short=True)}\nApprove? {options}: "
         try:
             answer = (await self._ask(question)).strip().lower()
+            if cut and answer in ("v", "view"):
+                whole = approval_prompt(request, short=True, limit=None)
+                answer = (await self._ask(f"\n{whole}\nApprove? {options}: ")).strip().lower()
         except (EOFError, KeyboardInterrupt):
             logger.info("approval prompt closed, denying %s", request.tool_name)
             answer = ""
@@ -373,20 +381,21 @@ def _redact(value: Any) -> Any:
 # How much of a call the prompt shows (R15). The approval always covers the whole call, so
 # what does not fit is cut from the middle, never the end, and the prompt says how much.
 _PROMPT_CHARS = 4000
-_SHORT_PROMPT_CHARS = 800  # chat gateways
 _VALUE_CHARS = 1500
 
 
-def _elide(text: str, limit: int) -> str:
-    if len(text) <= limit:
+def _elide(text: str, limit: int | None) -> str:
+    if limit is None or len(text) <= limit:
         return text
     head = limit * 2 // 3
     tail = limit - head
     return f"{text[:head]} …[{len(text) - limit:,} characters hidden]… {text[-tail:]}"
 
 
-def render_call(arguments: dict[str, Any], *, limit: int = _PROMPT_CHARS) -> str:
+def render_call(arguments: dict[str, Any], *, limit: int | None = _PROMPT_CHARS) -> str:
     """Every argument of a call, redacted, with both ends of anything too long (R15).
+
+    ``limit=None`` cuts nothing.
 
     The prompt used to show ``command[:500]`` and nothing for other tools: a harmless first
     500 characters hid a destructive tail, and paid tools were approved blind.
@@ -397,14 +406,15 @@ def render_call(arguments: dict[str, Any], *, limit: int = _PROMPT_CHARS) -> str
         if command is not None and value is command:
             continue
         text = value if isinstance(value, str) else json.dumps(value, default=str)
-        parts.append(f"{key}={_elide(str(_redact(text)), _VALUE_CHARS)}")
+        parts.append(f"{key}={_elide(str(_redact(text)), limit and _VALUE_CHARS)}")
     return _elide("\n".join(parts), limit)
 
 
-def approval_prompt(request: ToolCallApproval, *, short: bool = False) -> str:
-    call = render_call(
-        request.arguments, limit=_SHORT_PROMPT_CHARS if short else _PROMPT_CHARS
-    )
+def approval_prompt(
+    request: ToolCallApproval, *, short: bool = False, limit: int | None = _PROMPT_CHARS
+) -> str:
+    """What the person reads before answering. ``short`` leaves out how to reply."""
+    call = render_call(request.arguments, limit=limit)
     lines = [
         f"Tool '{request.tool_name}' needs your approval ({request.guard}: {request.reason}).",
         f"Call: {call}" if call else "",
