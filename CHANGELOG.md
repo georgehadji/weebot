@@ -40,6 +40,8 @@ The first tagged release since 2.1.0. It covers everything since version 2.3.2 o
 - A tool call approved in the web UI runs and its step continues. The step used to start again and
   ask for another approval each time (#237).
 - A final check that could not run is reported. It used to end without a word (#238).
+- A task that reads a file with the word "blocked" no longer fails its final check, and a failed
+  check is now told in the conversation (#242).
 - A stopped Ollama server no longer delays every model call, and its roles fall back to a cloud
   model (#239).
 - The command line approval prompt shows the whole call before you answer (#240).
