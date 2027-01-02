@@ -247,7 +247,7 @@ async def quality_gate(context: PlanActFlow, step: Step, run: StepRun) -> PlanEv
         result=str(run.result_text or ""),
         step_description=step.description,
         previous_result=None,
-        step_events=run.events,
+        step_events=run.step_events,
     )
     if validation.passed:
         return None
@@ -445,7 +445,7 @@ def next_transition(
 
     if (
         getattr(context, "_code_reviewer", None) is not None
-        and is_code_step(step, events=run.events)
+        and is_code_step(step, events=run.step_events)
         and step.retry_count < MAX_REVIEW_RETRIES_GATE
     ):
         context.set_state(
@@ -453,7 +453,7 @@ def next_transition(
                 StateId.REVIEWING,
                 step=step,
                 reviewer=context._code_reviewer,
-                step_events=list(run.events),
+                step_events=run.step_events,
             )
         )
     else:

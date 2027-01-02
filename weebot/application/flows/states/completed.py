@@ -354,6 +354,9 @@ class CompletedState(FlowState):
         from weebot.application.services.tool_approval import denial_breaker
 
         denial_breaker().forget_session(context._session.id)
+        from weebot.application.services.paused_steps import paused_steps
+
+        paused_steps().forget_session(context._session.id)
         yield DoneEvent(status=done_status)
         if stopped_early:
             return  # nothing ran: no trajectory to score, no stamp, nothing to learn from

@@ -301,7 +301,7 @@ class ExecutingState(FlowState):
 
         # LongHorizon-Harness E1: environment-grounded evidence gate. Runs BEFORE
         # completion is committed, scoped to this step's events, not the whole session.
-        audit_event = await self._evidence_gate(context, step, run.events, run.elapsed_s)
+        audit_event = await self._evidence_gate(context, step, run.step_events, run.elapsed_s)
         if audit_event is not None:
             yield audit_event
             return

@@ -34,7 +34,8 @@ def test_the_default_cap_is_at_least_24():
 
 
 def test_the_executor_takes_its_limits_from_the_shared_config_not_literals():
-    src = Path("weebot/application/agents/executor/_base.py").read_text(encoding="utf-8")
-    assert "IterationGuard(step.id, self._guard_config)" in src
+    src = Path("weebot/application/agents/executor/_step_pause.py").read_text(encoding="utf-8")
+    assert "config = executor._guard_config" in src
+    assert "IterationGuard(step.id, config)" in src
     assert "max_tool_calls_per_step=12" not in src
     assert "repeated_tool_signature_limit=4" not in src
