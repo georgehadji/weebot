@@ -118,6 +118,7 @@ class ResilientLLMAdapter(LLMPort):
         enable_caching: bool = False,
         cache: Any | None = None,
         retry_rate_limits: bool = True,
+        never_retry: tuple[type[Exception], ...] = (),
     ):
         """
         Initialize resilient adapter wrapper.
@@ -132,6 +133,7 @@ class ResilientLLMAdapter(LLMPort):
             cache: Optional custom cache implementation
             retry_rate_limits: False hands a 429 straight back (free tiers: a spent
                 daily quota does not come back in a minute, the cascade's next model might)
+            never_retry: Exception types a second try cannot fix
         """
         self._inner = inner_adapter
         self._model_name = model_name
@@ -140,6 +142,7 @@ class ResilientLLMAdapter(LLMPort):
         self._enable_caching = enable_caching
         self._cache = cache
         self._retry_rate_limits = retry_rate_limits
+        self._never_retry = never_retry
 
         # Configure retry with exponential backoff
         # The template: each call copies its delays into its own RetryWithBackoff, because
@@ -372,6 +375,8 @@ class ResilientLLMAdapter(LLMPort):
 
         def retryable(exc: Exception) -> bool:
             nonlocal timeouts
+            if isinstance(exc, self._never_retry):
+                return False
             if self._is_timeout(exc):
                 timeouts += 1
                 return timeouts <= 1

@@ -316,10 +316,15 @@ class FactoriesMixin:
         from weebot.config.model_refs import ROLE_MODEL_CONFIG, role_primary_model
 
         # The role cascade, so OLLAMA_ROLES applies here too; a role with no entry keeps
-        # falling back to the default model, as before. Free-tier models are skipped: this
-        # LLM has no fallback, so a free tier's daily limit would fail the role outright.
+        # falling back to the default model, as before. Free-tier models are skipped: their
+        # daily limit would fail the role outright. An Ollama model gets one behind it.
         model = role_primary_model(role) if role in ROLE_MODEL_CONFIG else None
-        return self._create_llm(model)
+        llm = self._create_llm(model)
+        if model is None or not model.startswith("ollama/"):
+            return llm
+        from weebot.infrastructure.adapters.llm.ollama_adapter import LocalFirstLLM
+
+        return LocalFirstLLM(llm, self._create_llm(role_primary_model(role, local=False)))
 
     # _create_intent_review_service() and _create_main_review_service() used to
     # live here, behind the "intent_review" and "main_review" bindings. Neither
