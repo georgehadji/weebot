@@ -22,6 +22,7 @@ from weebot.infrastructure.adapters.llm.moonshot_adapter import MoonshotAdapter
 from weebot.infrastructure.adapters.llm.openrouter_adapter import OpenRouterAdapter
 from weebot.infrastructure.adapters.llm.direct_or_fallback_adapter import DirectOrFallbackAdapter
 from weebot.infrastructure.adapters.llm.local_router_adapter import LocalModelRouter
+from weebot.infrastructure.adapters.llm.ollama_adapter import LocalServerDownError, OllamaAdapter
 from weebot.config.api_endpoints import XAI_API_BASE
 
 logger = logging.getLogger(__name__)
@@ -220,6 +221,7 @@ class AdapterFactory:
             enable_retry=enable_retry if enable_retry is not None else self._enable_retry,
             enable_caching=enable_caching if enable_caching is not None else self._enable_caching,
             retry_rate_limits=provider != "free",
+            never_retry=(LocalServerDownError,) if provider == "ollama" else (),
         )
 
         # `ollama/<tag>` and `free/<provider>/<model>` ids (the cascade's per-attempt `model=`)
@@ -349,7 +351,7 @@ class AdapterFactory:
             settings = get_settings()
             # Ollama ignores the key but the SDK wants one; a fixed dummy also stops
             # OpenAIAdapter's key chain from sending an OpenRouter key to localhost.
-            return OpenAIAdapter(
+            return OllamaAdapter(
                 api_key="ollama",
                 base_url=base_url or settings.ollama_base_url,
                 default_model=model.removeprefix("ollama/") or settings.ollama_model,
